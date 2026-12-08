@@ -141,8 +141,10 @@ object WeeklyBarkFrequencyCalculator {
         recordings: List<RecordedBark>,
         referenceTimeMillis: Long = System.currentTimeMillis()
     ): List<DailyBarkFrequencyBucket> {
-        val combined = mutableListOf<BarkEventSnapshot>()
-        logs.forEach { log ->
+        val combined = ArrayList<BarkEventSnapshot>(logs.size + recordings.size)
+        val timestampsByVocalization = HashMap<String, MutableList<Long>>(16)
+
+        for (log in logs) {
             combined.add(
                 BarkEventSnapshot(
                     timestamp = log.timestamp,
@@ -151,11 +153,21 @@ object WeeklyBarkFrequencyCalculator {
                     vocalizationType = log.vocalizationType
                 )
             )
+            timestampsByVocalization
+                .getOrPut(log.vocalizationType) { ArrayList(4) }
+                .add(log.timestamp)
         }
-        recordings.forEach { bark ->
-            val alreadyPresent = combined.any { existing ->
-                kotlin.math.abs(existing.timestamp - bark.timestamp) <= DEDUP_WINDOW_MS &&
-                    existing.vocalizationType == bark.vocalizationType
+
+        for (bark in recordings) {
+            val existingTimes = timestampsByVocalization[bark.vocalizationType]
+            var alreadyPresent = false
+            if (existingTimes != null) {
+                for (i in 0 until existingTimes.size) {
+                    if (kotlin.math.abs(existingTimes[i] - bark.timestamp) <= DEDUP_WINDOW_MS) {
+                        alreadyPresent = true
+                        break
+                    }
+                }
             }
             if (!alreadyPresent) {
                 combined.add(
@@ -166,6 +178,9 @@ object WeeklyBarkFrequencyCalculator {
                         vocalizationType = bark.vocalizationType
                     )
                 )
+                timestampsByVocalization
+                    .getOrPut(bark.vocalizationType) { ArrayList(4) }
+                    .add(bark.timestamp)
             }
         }
         return bucketSnapshots(combined, referenceTimeMillis)
@@ -178,59 +193,95 @@ object WeeklyBarkFrequencyCalculator {
         val dayNameFormat = SimpleDateFormat("EEE", Locale.getDefault())
         val dateFormat = SimpleDateFormat("MMM d", Locale.getDefault())
 
-        // Normalize reference time to start of today (00:00:00.000) in local calendar
-        val todayStartCal = Calendar.getInstance().apply {
+        // Compute 8 midnight boundaries (index 0 = 6 days ago ... index 7 = tomorrow) using a single Calendar
+        val cal = Calendar.getInstance().apply {
             timeInMillis = referenceTimeMillis
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, -6)
         }
 
-        // Build 7 buckets from 6 days ago (index 0) to Today (index 6)
-        return (6 downTo 0).mapIndexed { index, daysAgo ->
-            val dayStartCal = (todayStartCal.clone() as Calendar).apply {
-                add(Calendar.DAY_OF_YEAR, -daysAgo)
-            }
-            val dayStart = dayStartCal.timeInMillis
-            val dayEndCal = (dayStartCal.clone() as Calendar).apply {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-            val dayEnd = dayEndCal.timeInMillis
+        val boundaries = LongArray(8)
+        for (i in 0..7) {
+            boundaries[i] = cal.timeInMillis
+            if (i < 7) cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
 
-            val dayEvents = snapshots.filter { it.timestamp in dayStart until dayEnd }
-            val total = dayEvents.size
-            val highUrgency = dayEvents.count {
-                it.urgencyLevel.equals("HIGH", ignoreCase = true) ||
-                    it.urgencyLevel.equals("CRITICAL", ignoreCase = true)
+        val windowStart = boundaries[0]
+        val windowEnd = boundaries[7]
+        val totals = IntArray(7)
+        val highUrgencies = IntArray(7)
+        val dbSums = LongArray(7)
+        val vocalizationCounts = Array(7) { HashMap<String, Int>(4) }
+
+        // Single O(N) pass to bucket all events
+        for (event in snapshots) {
+            val ts = event.timestamp
+            if (ts < windowStart || ts >= windowEnd) continue
+
+            // Find day index in 7 days (linear check on 7 elements is branch-minimal & DST-exact)
+            var dayIdx = -1
+            for (d in 0 until 7) {
+                if (ts < boundaries[d + 1]) {
+                    dayIdx = d
+                    break
+                }
             }
+            if (dayIdx < 0) continue
+
+            totals[dayIdx]++
+            if (event.urgencyLevel.equals("HIGH", ignoreCase = true) ||
+                event.urgencyLevel.equals("CRITICAL", ignoreCase = true)
+            ) {
+                highUrgencies[dayIdx]++
+            }
+            dbSums[dayIdx] += event.intensityDb.toLong()
+            val countsMap = vocalizationCounts[dayIdx]
+            countsMap[event.vocalizationType] = (countsMap[event.vocalizationType] ?: 0) + 1
+        }
+
+        val result = ArrayList<DailyBarkFrequencyBucket>(7)
+        for (index in 0 until 7) {
+            val dayStart = boundaries[index]
+            val dayEnd = boundaries[index + 1]
+            val total = totals[index]
+            val highUrgency = highUrgencies[index]
             val standard = (total - highUrgency).coerceAtLeast(0)
-            val avgDb = if (dayEvents.isNotEmpty()) {
-                dayEvents.map { it.intensityDb }.average().roundToInt()
+            val avgDb = if (total > 0) {
+                (dbSums[index].toDouble() / total.toDouble()).roundToInt()
             } else {
                 0
             }
-            val topVocalization = dayEvents
-                .groupingBy { it.vocalizationType }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key ?: "No barks recorded"
+
+            var topVocalization = "No barks recorded"
+            var topCount = 0
+            for ((voc, count) in vocalizationCounts[index]) {
+                if (count > topCount) {
+                    topCount = count
+                    topVocalization = voc
+                }
+            }
 
             val dateObj = Date(dayStart)
-            DailyBarkFrequencyBucket(
-                dayIndex = index,
-                dayStartMillis = dayStart,
-                dayEndMillis = dayEnd,
-                dayShortLabel = dayNameFormat.format(dateObj),
-                dateLabel = dateFormat.format(dateObj),
-                totalCount = total,
-                highUrgencyCount = highUrgency,
-                standardCount = standard,
-                averageDb = avgDb,
-                dominantVocalization = topVocalization,
-                isToday = daysAgo == 0
+            result.add(
+                DailyBarkFrequencyBucket(
+                    dayIndex = index,
+                    dayStartMillis = dayStart,
+                    dayEndMillis = dayEnd,
+                    dayShortLabel = dayNameFormat.format(dateObj),
+                    dateLabel = dateFormat.format(dateObj),
+                    totalCount = total,
+                    highUrgencyCount = highUrgency,
+                    standardCount = standard,
+                    averageDb = avgDb,
+                    dominantVocalization = topVocalization,
+                    isToday = index == 6
+                )
             )
         }
+        return result
     }
 }
 
@@ -289,6 +340,8 @@ fun WeeklyBarkFrequencyChart(
     val selectedBarBorderColor = MaterialTheme.colorScheme.onSurface
 
     val textMeasurer = rememberTextMeasurer()
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f) }
+    val avgDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
 
     Card(
         modifier = modifier
@@ -441,9 +494,6 @@ fun WeeklyBarkFrequencyChart(
                     val plotWidth = (size.width - leftAxisWidth).coerceAtLeast(1f)
                     val plotHeight = (size.height - topPadding - bottomPadding).coerceAtLeast(1f)
                     val baselineY = topPadding + plotHeight
-
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                    val avgDashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
 
                     // Draw 3 horizontal Cartesian gridlines (0%, 50%, 100% of yAxisMax)
                     val gridSteps = listOf(0, yAxisMax / 2, yAxisMax)

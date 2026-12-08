@@ -1006,5 +1006,327 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertEquals(com.example.ui.theme.ThemeDarkMode.DARK, selectedMode)
     assertEquals(com.example.ui.theme.ForestPrimaryDark, observedPrimaryColor)
+
+    // Switch back to Light mode cleanly
+    composeTestRule.onNodeWithTag("theme_mode_light").assertExists().performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(com.example.ui.theme.ThemeDarkMode.LIGHT, selectedMode)
+    assertEquals(com.example.ui.theme.ForestPrimaryLight, observedPrimaryColor)
+  }
+
+  @Test
+  fun `bark analysis result view displays streaming loading state for recorded audio file`() {
+    val pet = com.example.data.PetProfile(
+      id = 1L,
+      name = "Barnaby",
+      breed = "Golden Retriever",
+      age = 3
+    )
+
+    composeTestRule.setContent {
+      BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.LIGHT) {
+        com.example.ui.screens.BarkAnalysisResultView(
+          translationState = com.example.ai.TranslationState.AnalyzingAudioFile(
+            fileName = "porch_bark.m4a",
+            mimeType = "audio/mp4",
+            petName = "Barnaby",
+            streamedChars = 148
+          ),
+          petProfile = pet
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("audio_analysis_result_view").assertExists()
+    composeTestRule.onNodeWithTag("result_view_loading_card").assertExists()
+    composeTestRule.onNodeWithTag("result_view_pet_badge").assertExists()
+  }
+
+  @Test
+  fun `bark analysis result view renders recorded audio translation and triggers playback TTS and favorite callbacks`() {
+    val tempAudioFile = java.io.File.createTempFile("bark_result_ui", ".m4a")
+    tempAudioFile.writeBytes(ByteArray(4096))
+
+    try {
+      val pet = com.example.data.PetProfile(
+        id = 1L,
+        name = "Barnaby",
+        breed = "Golden Retriever",
+        age = 4
+      )
+      val analysis = com.example.audio.AcousticAnalysis(
+        vocalizationType = "Rapid Alarm Bark",
+        pitchHz = 530,
+        volumeDb = 82,
+        cadenceDescription = "3 alert bursts",
+        confidence = 95
+      )
+      val result = com.example.ai.DogTranslationResult(
+        englishTranslation = "The delivery van just stopped outside our driveway!",
+        dogThought = "Guard duty is in full swing.",
+        detectedEmotion = "Alert & Protective",
+        urgencyLevel = "HIGH",
+        confidencePercent = 96,
+        recommendedAction = "Check the front porch and thank Barnaby calmly.",
+        canineSubtext = "530 Hz sharp bark bursts detected directly in the .m4a waveform.",
+        analyzedAudioFile = true,
+        audioFileName = tempAudioFile.name,
+        audioMimeType = "audio/mp4",
+        audioFileSizeKb = 4L,
+        modelUsed = com.example.ai.DogAiTranslator.PRIMARY_MODEL_NAME
+      )
+
+      var playedPath: String? = null
+      var spokenText: String? = null
+      var favoriteToggled = false
+
+      composeTestRule.setContent {
+        BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.LIGHT) {
+          com.example.ui.screens.BarkAnalysisResultView(
+            translationState = com.example.ai.TranslationState.Success(
+              result = result,
+              analysis = analysis,
+              audioFilePath = tempAudioFile.absolutePath,
+              durationSeconds = 2.1f,
+              dogTag = "Delivery Alert"
+            ),
+            petProfile = pet,
+            currentDogTag = "Delivery Alert",
+            onPlayAudio = { path -> playedPath = path },
+            onSpeakTranslation = { text -> spokenText = text },
+            onToggleFavorite = { favoriteToggled = true }
+          )
+        }
+      }
+
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("result_view_audio_file_card").assertExists()
+      composeTestRule.onNodeWithTag("result_view_success_card").assertExists()
+      composeTestRule.onNodeWithTag("result_view_source_badge").assertExists()
+      composeTestRule.onNodeWithTag("result_view_translation_text").assertExists()
+      composeTestRule.onNodeWithTag("result_view_dog_thought").assertExists()
+      composeTestRule.onNodeWithTag("result_view_confidence_badge").assertExists()
+
+      composeTestRule.onNodeWithTag("result_view_play_audio_button").assertExists().performClick()
+      assertEquals(tempAudioFile.absolutePath, playedPath)
+
+      composeTestRule.onNodeWithTag("result_view_favorite_button").assertExists().performClick()
+      assertTrue(favoriteToggled)
+
+      composeTestRule.onNodeWithTag("result_view_speak_button").assertExists().performScrollTo().performClick()
+      assertEquals("The delivery van just stopped outside our driveway!", spokenText)
+    } finally {
+      tempAudioFile.delete()
+    }
+  }
+
+  @Test
+  fun `bark analysis result view displays error card and invokes retry callback`() {
+    var retryClicked = false
+
+    composeTestRule.setContent {
+      BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.LIGHT) {
+        com.example.ui.screens.BarkAnalysisResultView(
+          translationState = com.example.ai.TranslationState.Error(
+            message = "Gemini service temporarily unavailable."
+          ),
+          petProfile = null,
+          onRetryError = { retryClicked = true }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("result_view_error_card").assertExists()
+    composeTestRule.onNodeWithTag("result_view_retry_button").assertExists().performClick()
+    assertTrue(retryClicked)
+  }
+
+  @Test
+  fun `pet profiles screen renders Room count badge and pet name breed age list items`() {
+    val profiles = listOf(
+      com.example.data.PetProfile(
+        id = 10L,
+        name = "Biscuit",
+        breed = "Pembroke Corgi",
+        age = 6,
+        ageYears = 6,
+        personality = "Excited Zoomer",
+        isSelected = true
+      ),
+      com.example.data.PetProfile(
+        id = 11L,
+        name = "Maple",
+        breed = "Australian Shepherd",
+        age = 2,
+        ageYears = 2,
+        ageMonths = 4,
+        personality = "Alert Watchdog",
+        isSelected = false
+      )
+    )
+
+    composeTestRule.setContent {
+      BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.LIGHT) {
+        com.example.ui.screens.PetProfilesAdaptiveContent(
+          profiles = profiles,
+          selectedPet = profiles.first()
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pet_profiles_screen").assertExists()
+    composeTestRule.onNodeWithTag("pet_profiles_count_badge", useUnmergedTree = true).assertExists()
+    composeTestRule.onNodeWithTag("pet_profile_10").assertExists()
+    composeTestRule.onNodeWithTag("pet_profile_subtitle_10", useUnmergedTree = true).assertExists()
+
+    composeTestRule.onNodeWithTag("pet_profiles_list_pane").performScrollToIndex(1)
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("pet_profile_11").assertExists()
+    composeTestRule.onNodeWithTag("pet_profile_subtitle_11", useUnmergedTree = true).assertExists()
+  }
+
+  @Test
+  fun `dog ai translator parses structured gemini json with audio file metadata`() {
+    val pet = com.example.data.PetProfile(
+      name = "Biscuit",
+      breed = "Pembroke Welsh Corgi",
+      age = 5,
+      ageYears = 5,
+      personality = "Excited Zoomer",
+      favoriteTreat = "Peanut Butter"
+    )
+    val meta = com.example.ai.AudioFileMetadata(
+      fileName = "biscuit_doorbell.m4a",
+      mimeType = "audio/mp4",
+      fileSizeBytes = 16384L,
+      filePath = "/tmp/biscuit_doorbell.m4a"
+    )
+
+    val json = """
+        {
+          "englishTranslation": "Someone just rang the doorbell! Let me greet them!",
+          "dogThought": "Visitor detected at the perimeter!",
+          "detectedEmotion": "Alert & Excited",
+          "urgency": "high",
+          "confidence": 96,
+          "recommendedAction": "Check the front door with Biscuit.",
+          "canineSubtext": "Rising staccato pitch at 560 Hz indicates friendly alert arousal."
+        }
+    """.trimIndent()
+
+    val parsed = com.example.ai.DogAiTranslator.parseTranslationResultJson(
+      jsonText = json,
+      pet = pet,
+      audioMetadata = meta,
+      modelUsed = com.example.ai.DogAiTranslator.PRIMARY_MODEL_NAME
+    )
+
+    assertEquals("Someone just rang the doorbell! Let me greet them!", parsed.englishTranslation)
+    assertEquals("HIGH", parsed.urgencyLevel)
+    assertEquals(96, parsed.confidencePercent)
+    assertEquals(true, parsed.analyzedAudioFile)
+    assertEquals("biscuit_doorbell.m4a", parsed.audioFileName)
+    assertEquals("audio/mp4", parsed.audioMimeType)
+    assertEquals(16L, parsed.audioFileSizeKb)
+    assertEquals("gemini-4-hydrogen", parsed.modelUsed)
+  }
+
+  @Test
+  fun `easter egg celebration modal renders confetti canvas inside overlay and triggers vault and close`() {
+    var dismissed = false
+    var vaultOpened = false
+
+    composeTestRule.setContent {
+      BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.LIGHT) {
+        com.example.ui.components.EasterEggUnlockedDialog(
+          event = com.example.util.EasterEggCelebrationEvent(
+            egg = com.example.util.BarkEasterEgg.SNOOT_BOOP_ZOOMIES,
+            isFirstDiscovery = true
+          ),
+          unlockedCount = 1,
+          totalCount = 4,
+          onDismiss = { dismissed = true },
+          onOpenVault = { vaultOpened = true }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("easter_egg_confetti_canvas").assertExists()
+    composeTestRule.onNodeWithTag("easter_egg_unlocked_dialog").assertExists()
+    composeTestRule.onNodeWithTag("easter_egg_progress_pill").assertExists()
+    composeTestRule.onNodeWithTag("easter_egg_unlocked_dialog_close_button").assertExists()
+    composeTestRule.onNodeWithTag("easter_egg_open_vault_button").assertExists().performClick()
+
+    assertTrue(dismissed)
+    assertTrue(vaultOpened)
+  }
+
+  @Test
+  fun `bark confirm dialog renders destructive overlay and triggers confirm and cancel callbacks`() {
+    var confirmed = false
+    var dismissed = false
+
+    composeTestRule.setContent {
+      BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.DARK) {
+        com.example.ui.components.BarkConfirmDialog(
+          onDismissRequest = { dismissed = true },
+          onConfirm = { confirmed = true },
+          title = "Delete Barnaby?",
+          message = "Confirm deleting this pet profile.",
+          confirmLabel = "Delete Profile",
+          testTagName = "delete_pet_dialog"
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("delete_pet_dialog").assertExists()
+    composeTestRule.onNodeWithTag("delete_pet_dialog_close_button").assertExists()
+    composeTestRule.onNodeWithTag("delete_pet_dialog_cancel_button").assertExists().performClick()
+    assertTrue(dismissed)
+
+    composeTestRule.onNodeWithTag("delete_pet_dialog_confirm_button").assertExists().performClick()
+    assertTrue(confirmed)
+  }
+
+  @Test
+  fun `share translation dialog switches format chips and invokes copy and close actions`() {
+    var closed = false
+    val log = TranslationLog(
+      id = 888L,
+      petId = 1L,
+      petName = "Barnaby",
+      petBreed = "Golden Retriever",
+      vocalizationType = "Happy Bark",
+      dominantPitchHz = 520,
+      intensityDb = 74,
+      englishTranslation = "Ready for the dog park!",
+      dogThought = "Let's go!",
+      detectedEmotion = "Joyful",
+      urgencyLevel = "LOW",
+      confidencePercent = 97
+    )
+
+    composeTestRule.setContent {
+      BarkTalkTheme(darkMode = com.example.ui.theme.ThemeDarkMode.LIGHT) {
+        com.example.ui.components.ShareTranslationDialog(
+          log = log,
+          onDismissRequest = { closed = true }
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("share_translation_dialog").assertExists()
+    composeTestRule.onNodeWithTag("share_format_chip_detailed").assertExists().performClick()
+    composeTestRule.onNodeWithTag("share_dialog_copy_button").assertExists().performClick()
+    composeTestRule.onNodeWithTag("share_dialog_export_button").assertExists()
+    composeTestRule.onNodeWithTag("share_translation_dialog_close_button").assertExists().performClick()
+    assertTrue(closed)
   }
 }
+

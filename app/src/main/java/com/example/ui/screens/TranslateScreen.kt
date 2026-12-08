@@ -111,23 +111,15 @@ fun TranslateScreen(
     onNavigateToProfiles: () -> Unit,
     onNavigateToRecord: () -> Unit = {},
     onNavigateToSoundboard: () -> Unit = {},
+    onOpenAudioResultView: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val selectedPet by viewModel.selectedPet.collectAsStateWithLifecycle()
-    val isListening by viewModel.isListening.collectAsStateWithLifecycle()
-    val liveDb by viewModel.liveVolumeDb.collectAsStateWithLifecycle()
-    val livePitch by viewModel.livePitchHz.collectAsStateWithLifecycle()
-    val waveform by viewModel.liveWaveform.collectAsStateWithLifecycle()
     val translationState by viewModel.translationState.collectAsStateWithLifecycle()
     val autoSpeak by viewModel.autoSpeakTranslations.collectAsStateWithLifecycle()
     val notifyUrgent by viewModel.notifyHighUrgency.collectAsStateWithLifecycle()
 
-    // MediaRecorder states for audio sample capture
-    val isMediaRecording by viewModel.isMediaRecording.collectAsStateWithLifecycle()
-    val mediaDuration by viewModel.mediaRecordingDurationSeconds.collectAsStateWithLifecycle()
-    val mediaDb by viewModel.mediaRecorderVolumeDb.collectAsStateWithLifecycle()
-    val mediaWaveform by viewModel.mediaRecorderWaveform.collectAsStateWithLifecycle()
     val lastRecordedSample by viewModel.lastRecordedSample.collectAsStateWithLifecycle()
     val currentlyPlayingBarkPath by viewModel.currentlyPlayingBarkPath.collectAsStateWithLifecycle()
     val currentlyPlayingSoundId by viewModel.currentlyPlayingSoundId.collectAsStateWithLifecycle()
@@ -184,28 +176,9 @@ fun TranslateScreen(
         }
     }
 
-    var captureMode by remember { mutableStateOf("MediaRecorder") } // "MediaRecorder" or "ContinuousRadar"
     var shareDialogLog by remember { mutableStateOf<TranslationLog?>(null) }
     var showLatestTagDialog by remember { mutableStateOf(false) }
     var heroAvatarSecretTaps by remember { mutableStateOf(0) }
-
-    // Permission launcher for microphone (continuous radar)
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            viewModel.startListening()
-        }
-    }
-
-    // Permission launcher for MediaRecorder bark sample capture
-    val mediaRecorderPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            viewModel.startMediaRecording()
-        }
-    }
 
     // Permission launcher for notifications on Android 13+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -316,273 +289,13 @@ fun TranslateScreen(
             }
         }
 
-        // 2. Microphone & Audio Capture Visualizer (MediaRecorder & Continuous Radar)
+        // 2. Microphone & Audio Capture Visualizer (Isolated to prevent full-screen recomposition on audio ticks)
         item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("audio_visualizer_card"),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Mode Selector Filter Chips
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.padding(bottom = 12.dp)
-                        ) {
-                            Row(modifier = Modifier.padding(4.dp)) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (captureMode == "MediaRecorder") MaterialTheme.colorScheme.primary else Color.Transparent,
-                                    modifier = Modifier
-                                        .clickable {
-                                            if (isListening) viewModel.stopListening()
-                                            captureMode = "MediaRecorder"
-                                        }
-                                        .testTag("mode_media_recorder")
-                                ) {
-                                    Text(
-                                        text = "🎙️ MediaRecorder Sample",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (captureMode == "MediaRecorder") Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (captureMode == "ContinuousRadar") MaterialTheme.colorScheme.secondary else Color.Transparent,
-                                    modifier = Modifier
-                                        .clickable {
-                                            if (isMediaRecording) viewModel.stopMediaRecording()
-                                            captureMode = "ContinuousRadar"
-                                        }
-                                        .testTag("mode_continuous_radar")
-                                ) {
-                                    Text(
-                                        text = "📡 Ambient Radar",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (captureMode == "ContinuousRadar") Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (captureMode == "MediaRecorder") {
-                                if (isMediaRecording) "🔴 Recording Dog Bark..." else "Capture Dog Bark"
-                            } else {
-                                if (isListening) "Listening for Barks..." else "Real-Time Dog Audio Radar"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isMediaRecording || isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        FilledTonalButton(
-                            onClick = onNavigateToRecord,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("open_acoustic_studio_button")
-                        ) {
-                            Text("Studio 🎙️", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    // Live Waveform Canvas (MediaRecorder or AudioRecord)
-                    val primaryColor = MaterialTheme.colorScheme.primary
-                    val secondaryColor = MaterialTheme.colorScheme.secondary
-                    val activeWaveform = if (captureMode == "MediaRecorder") mediaWaveform else waveform
-                    val isActivelyCapturing = isMediaRecording || isListening
-
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(84.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .padding(8.dp)
-                            .testTag("waveform_canvas")
-                    ) {
-                        val barCount = activeWaveform.size
-                        val barWidth = (size.width / (barCount * 1.5f))
-                        val spacing = (size.width - (barCount * barWidth)) / (barCount - 1)
-                        val centerY = size.height / 2f
-
-                        for (i in 0 until barCount) {
-                            val magnitude = if (isActivelyCapturing) {
-                                (activeWaveform[i] * (size.height / 2.2f)).coerceAtLeast(4f)
-                            } else {
-                                6f
-                            }
-                            val x = i * (barWidth + spacing)
-                            drawRoundRect(
-                                color = if (isActivelyCapturing && activeWaveform[i] > 0.35f) primaryColor else secondaryColor.copy(alpha = 0.7f),
-                                topLeft = Offset(x, centerY - magnitude),
-                                size = Size(barWidth, magnitude * 2f),
-                                cornerRadius = CornerRadius(4f, 4f)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    // Live Acoustic Metrics Badges
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.padding(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (captureMode == "MediaRecorder") {
-                                        if (isMediaRecording) String.format("⏱️ %.1f s", mediaDuration) else "⏱️ 0.0 s (Timer)"
-                                    } else {
-                                        if (isListening && livePitch > 0) "$livePitch Hz (Pitch)" else "-- Hz (Pitch)"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.padding(4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "🔊",
-                                    fontSize = 14.sp
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (captureMode == "MediaRecorder") {
-                                        if (isMediaRecording) "${mediaDb.toInt()} dB (Peak)" else "-- dB (Peak)"
-                                    } else {
-                                        if (isListening) "${liveDb.toInt()} dB (Level)" else "-- dB (Level)"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(18.dp))
-
-                    // Pulsing Microphone Button
-                    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-                    val pulseScale by infiniteTransition.animateFloat(
-                        initialValue = 1.0f,
-                        targetValue = if (isActivelyCapturing) 1.15f else 1.0f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(800, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "mic_scale"
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(92.dp)
-                            .scale(pulseScale)
-                    ) {
-                        if (isActivelyCapturing) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
-                            )
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isActivelyCapturing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            shadowElevation = 8.dp,
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    if (captureMode == "MediaRecorder") {
-                                        if (isMediaRecording) {
-                                            viewModel.stopMediaRecording()
-                                        } else {
-                                            mediaRecorderPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    } else {
-                                        if (isListening) {
-                                            viewModel.stopListening()
-                                        } else {
-                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
-                                }
-                                .testTag(if (captureMode == "MediaRecorder") "media_recorder_mic_button" else "record_mic_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isActivelyCapturing) Icons.Default.Stop else Icons.Default.Mic,
-                                    contentDescription = if (isActivelyCapturing) "Stop Recording" else "Record Bark",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = if (captureMode == "MediaRecorder") {
-                            if (isMediaRecording) "Tap to stop & translate dog bark audio sample" else "Tap to record dog bark sample with MediaRecorder"
-                        } else {
-                            if (isListening) "Tap to pause ambient audio capture" else "Tap microphone for continuous ambient listening"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            LiveBarkCaptureDeck(
+                viewModel = viewModel,
+                onNavigateToRecord = onNavigateToRecord,
+                onOpenAudioResultView = onOpenAudioResultView
+            )
         }
 
         // 3. Quick Bark Simulator Chips (Test without real barking dog)
@@ -627,7 +340,9 @@ fun TranslateScreen(
         // 4. Translation State (Translating / Success / Error)
         item {
             when (val state = translationState) {
-                is TranslationState.TranslatingWithAi -> {
+                is TranslationState.TranslatingWithAi,
+                is TranslationState.AnalyzingAudioFile -> {
+                    val audioFileName = (state as? TranslationState.AnalyzingAudioFile)?.fileName
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -650,7 +365,11 @@ fun TranslateScreen(
                             )
                             Column {
                                 Text(
-                                    text = "Gemini AI Interpreting Acoustics...",
+                                    text = if (audioFileName != null) {
+                                        "Gemini Analyzing $audioFileName..."
+                                    } else {
+                                        "Gemini AI Interpreting Acoustics..."
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -991,6 +710,15 @@ fun TranslateScreen(
                                     Text("Formats")
                                 }
                             }
+
+                            FilledTonalButton(
+                                onClick = onOpenAudioResultView,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("expand_audio_result_view_button")
+                            ) {
+                                Text("Open Full Audio Result View & File Analyzer")
+                            }
                         }
                     }
                 }
@@ -1019,11 +747,20 @@ fun TranslateScreen(
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = { viewModel.resetTranslationState() },
-                                modifier = Modifier.testTag("dismiss_error_button")
-                            ) {
-                                Text("Dismiss")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { viewModel.retryLastAudioAnalysis() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    modifier = Modifier.testTag("retry_translation_button")
+                                ) {
+                                    Text("Retry")
+                                }
+                                OutlinedButton(
+                                    onClick = { viewModel.resetTranslationState() },
+                                    modifier = Modifier.testTag("dismiss_error_button")
+                                ) {
+                                    Text("Dismiss")
+                                }
                             }
                         }
                     }
@@ -1257,6 +994,349 @@ fun TranslateScreen(
             log = logToShare,
             onDismissRequest = { shareDialogLog = null }
         )
+    }
+}
+
+@Composable
+private fun LiveBarkCaptureDeck(
+    viewModel: BarkTalkViewModel,
+    onNavigateToRecord: () -> Unit,
+    onOpenAudioResultView: () -> Unit
+) {
+    val isListening by viewModel.isListening.collectAsStateWithLifecycle()
+    val isMediaRecording by viewModel.isMediaRecording.collectAsStateWithLifecycle()
+    var captureMode by remember { mutableStateOf("MediaRecorder") } // "MediaRecorder" or "ContinuousRadar"
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            viewModel.startListening()
+        }
+    }
+
+    val mediaRecorderPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            viewModel.startMediaRecording()
+        }
+    }
+
+    val isActivelyCapturing = isMediaRecording || isListening
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("audio_visualizer_card"),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Mode Selector Filter Chips
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                ) {
+                    Row(modifier = Modifier.padding(4.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (captureMode == "MediaRecorder") MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .clickable {
+                                    if (isListening) viewModel.stopListening()
+                                    captureMode = "MediaRecorder"
+                                }
+                                .testTag("mode_media_recorder")
+                        ) {
+                            Text(
+                                text = "🎙️ MediaRecorder Sample",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (captureMode == "MediaRecorder") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (captureMode == "ContinuousRadar") MaterialTheme.colorScheme.secondary else Color.Transparent,
+                            modifier = Modifier
+                                .clickable {
+                                    if (isMediaRecording) viewModel.stopMediaRecording()
+                                    captureMode = "ContinuousRadar"
+                                }
+                                .testTag("mode_continuous_radar")
+                        ) {
+                            Text(
+                                text = "📡 Ambient Radar",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (captureMode == "ContinuousRadar") MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (captureMode == "MediaRecorder") {
+                        if (isMediaRecording) "🔴 Recording Dog Bark..." else "Capture Dog Bark"
+                    } else {
+                        if (isListening) "Listening for Barks..." else "Real-Time Dog Audio Radar"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActivelyCapturing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = onOpenAudioResultView,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("open_audio_result_view_button")
+                    ) {
+                        Text("Result View", style = MaterialTheme.typography.labelSmall)
+                    }
+                    FilledTonalButton(
+                        onClick = onNavigateToRecord,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("open_acoustic_studio_button")
+                    ) {
+                        Text("Studio 🎙️", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Draw-phase deferred waveform canvas (no parent recomposition during ticks)
+            LiveWaveformCanvas(
+                viewModel = viewModel,
+                captureMode = captureMode,
+                isActivelyCapturing = isActivelyCapturing
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Live Acoustic Metrics Badges (isolated scope for numeric ticks)
+            LiveAcousticMetricsRow(
+                viewModel = viewModel,
+                captureMode = captureMode,
+                isMediaRecording = isMediaRecording,
+                isListening = isListening
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            // Pulsing Microphone Button
+            val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+            val pulseScale by infiniteTransition.animateFloat(
+                initialValue = 1.0f,
+                targetValue = if (isActivelyCapturing) 1.15f else 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(800, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "mic_scale"
+            )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(92.dp)
+                    .scale(pulseScale)
+            ) {
+                if (isActivelyCapturing) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (isActivelyCapturing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            if (captureMode == "MediaRecorder") {
+                                if (isMediaRecording) {
+                                    viewModel.stopMediaRecording()
+                                } else {
+                                    mediaRecorderPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            } else {
+                                if (isListening) {
+                                    viewModel.stopListening()
+                                } else {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        }
+                        .testTag(if (captureMode == "MediaRecorder") "media_recorder_mic_button" else "record_mic_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isActivelyCapturing) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = if (isActivelyCapturing) "Stop Recording" else "Record Bark",
+                            tint = if (isActivelyCapturing) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (captureMode == "MediaRecorder") {
+                    if (isMediaRecording) "Tap to stop & translate dog bark audio sample" else "Tap to record dog bark sample with MediaRecorder"
+                } else {
+                    if (isListening) "Tap to pause ambient audio capture" else "Tap microphone for continuous ambient listening"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveWaveformCanvas(
+    viewModel: BarkTalkViewModel,
+    captureMode: String,
+    isActivelyCapturing: Boolean
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val waveformState = if (captureMode == "MediaRecorder") {
+        viewModel.mediaRecorderWaveform.collectAsStateWithLifecycle()
+    } else {
+        viewModel.liveWaveform.collectAsStateWithLifecycle()
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(84.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(8.dp)
+            .testTag("waveform_canvas")
+    ) {
+        val activeWaveform = waveformState.value
+        val barCount = activeWaveform.size
+        if (barCount <= 1) return@Canvas
+        val barWidth = (size.width / (barCount * 1.5f))
+        val spacing = (size.width - (barCount * barWidth)) / (barCount - 1)
+        val centerY = size.height / 2f
+
+        for (i in 0 until barCount) {
+            val amp = activeWaveform[i]
+            val magnitude = if (isActivelyCapturing) {
+                (amp * (size.height / 2.2f)).coerceAtLeast(4f)
+            } else {
+                6f
+            }
+            val x = i * (barWidth + spacing)
+            drawRoundRect(
+                color = if (isActivelyCapturing && amp > 0.35f) primaryColor else secondaryColor.copy(alpha = 0.7f),
+                topLeft = Offset(x, centerY - magnitude),
+                size = Size(barWidth, magnitude * 2f),
+                cornerRadius = CornerRadius(4f, 4f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveAcousticMetricsRow(
+    viewModel: BarkTalkViewModel,
+    captureMode: String,
+    isMediaRecording: Boolean,
+    isListening: Boolean
+) {
+    val mediaDuration by viewModel.mediaRecordingDurationSeconds.collectAsStateWithLifecycle()
+    val mediaDb by viewModel.mediaRecorderVolumeDb.collectAsStateWithLifecycle()
+    val livePitch by viewModel.livePitchHz.collectAsStateWithLifecycle()
+    val liveDb by viewModel.liveVolumeDb.collectAsStateWithLifecycle()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.padding(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (captureMode == "MediaRecorder") {
+                        if (isMediaRecording) String.format("⏱️ %.1f s", mediaDuration) else "⏱️ 0.0 s (Timer)"
+                    } else {
+                        if (isListening && livePitch > 0) "$livePitch Hz (Pitch)" else "-- Hz (Pitch)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.padding(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "🔊",
+                    fontSize = 14.sp
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (captureMode == "MediaRecorder") {
+                        if (isMediaRecording) "${mediaDb.toInt()} dB (Peak)" else "-- dB (Peak)"
+                    } else {
+                        if (isListening) "${liveDb.toInt()} dB (Level)" else "-- dB (Level)"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
     }
 }
 

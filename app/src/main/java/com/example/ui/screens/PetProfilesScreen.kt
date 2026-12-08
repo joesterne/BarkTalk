@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +30,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +67,7 @@ import com.example.ai.PetAvatarGenerator
 import com.example.data.PetProfile
 import com.example.ui.BarkAdaptiveLayoutInfo
 import com.example.ui.BarkTalkViewModel
+import com.example.ui.components.BarkConfirmDialog
 import com.example.ui.components.PetProfileForm
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -167,19 +169,35 @@ fun PetProfilesAdaptiveContent(
                         )
                     }
 
-                    if (isTwoPaneTablet) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.testTag("tablet_list_detail_badge")
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.testTag("pet_profiles_count_badge")
                         ) {
                             Text(
-                                text = "Split List-Detail View",
+                                text = "${profiles.size} in Room",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
+                        }
+
+                        if (isTwoPaneTablet) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.testTag("tablet_list_detail_badge")
+                            ) {
+                                Text(
+                                    text = "Split List-Detail View",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -311,54 +329,59 @@ fun PetProfilesAdaptiveContent(
                     onResetAvatarState()
                     showProfileSheet = false
                 },
-                sheetState = sheetState
+                sheetState = sheetState,
+                sheetMaxWidth = 560.dp,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 4.dp,
+                dragHandle = {
+                    BottomSheetDefaults.DragHandle(
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    )
+                },
+                modifier = Modifier.testTag("pet_profile_bottom_sheet")
             ) {
-                PetProfileForm(
-                    initialProfile = editingProfile,
-                    avatarGenState = avatarGenState,
-                    onGenerateAiAvatar = { draftProfile, onGeneratedUri ->
-                        onGenerateAvatar(draftProfile, onGeneratedUri)
-                    },
-                    onDismissAvatarError = onResetAvatarState,
-                    onSaveProfile = { updated ->
-                        if (editingProfile != null) {
-                            onUpdatePet(updated)
-                        } else {
-                            onAddPet(updated)
+                Box(modifier = Modifier.navigationBarsPadding()) {
+                    PetProfileForm(
+                        initialProfile = editingProfile,
+                        avatarGenState = avatarGenState,
+                        onGenerateAiAvatar = { draftProfile, onGeneratedUri ->
+                            onGenerateAvatar(draftProfile, onGeneratedUri)
+                        },
+                        onDismissAvatarError = onResetAvatarState,
+                        onSaveProfile = { updated ->
+                            if (editingProfile != null) {
+                                onUpdatePet(updated)
+                            } else {
+                                onAddPet(updated)
+                            }
+                            onResetAvatarState()
+                            showProfileSheet = false
+                        },
+                        onCancel = {
+                            onResetAvatarState()
+                            showProfileSheet = false
                         }
-                        onResetAvatarState()
-                        showProfileSheet = false
-                    },
-                    onCancel = {
-                        onResetAvatarState()
-                        showProfileSheet = false
-                    }
-                )
+                    )
+                }
             }
         }
     }
 
     // Confirm Delete Dialog
     profileToDelete?.let { pet ->
-        AlertDialog(
+        BarkConfirmDialog(
             onDismissRequest = { profileToDelete = null },
-            title = { Text("Delete ${pet.name}?") },
-            text = { Text("Are you sure you want to remove ${pet.name}'s profile? Saved translations will remain in your history.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDeletePet(pet)
-                        profileToDelete = null
-                    }
-                ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
+            onConfirm = {
+                onDeletePet(pet)
+                profileToDelete = null
             },
-            dismissButton = {
-                TextButton(onClick = { profileToDelete = null }) {
-                    Text("Cancel")
-                }
-            }
+            title = "Delete ${pet.name}?",
+            message = "Are you sure you want to remove ${pet.name}'s profile? Saved translations will remain in your history.",
+            confirmLabel = "Delete Profile",
+            icon = Icons.Default.Delete,
+            testTagName = "delete_pet_dialog"
         )
     }
 }
@@ -440,17 +463,24 @@ private fun PetProfileCardItem(
                                         text = "ACTIVE",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                         }
 
+                        val displayAgeYears = if (pet.age != 3 || pet.ageYears == 3) pet.age else pet.ageYears
+                        val ageLabel = if (pet.ageMonths > 0) {
+                            "$displayAgeYears yrs ${pet.ageMonths}m"
+                        } else {
+                            "$displayAgeYears yrs"
+                        }
                         Text(
-                            text = "${pet.breed} • ${pet.ageYears}y ${pet.ageMonths}m",
+                            text = "${pet.breed} • $ageLabel",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("pet_profile_subtitle_${pet.id}")
                         )
                     }
                 }

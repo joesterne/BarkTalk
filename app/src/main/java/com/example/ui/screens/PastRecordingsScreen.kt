@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -86,6 +86,7 @@ fun PastRecordingsScreen(
     viewModel: BarkTalkViewModel,
     onNavigateBack: (() -> Unit)? = null,
     onNavigateToRecord: (() -> Unit)? = null,
+    onOpenAudioResultView: ((RecordedBark) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (onNavigateBack != null) {
@@ -110,6 +111,7 @@ fun PastRecordingsScreen(
         currentlyPlayingBarkPath = currentlyPlayingBarkPath,
         onPlayAudio = { path -> viewModel.playRecordedBark(path) },
         onStopAudio = { viewModel.stopPlayingRecordedBark() },
+        onAnalyzeWithGemini = onOpenAudioResultView,
         onSpeakTranslation = { text -> viewModel.speakTranslation(text) },
         onToggleFavorite = { bark -> viewModel.toggleRecordedBarkFavorite(bark) },
         onUpdateDogTag = { bark, newTag -> viewModel.updateRecordedBarkDogTag(bark, newTag) },
@@ -132,6 +134,7 @@ fun PastRecordingsListContent(
     currentlyPlayingBarkPath: String? = null,
     onPlayAudio: (String) -> Unit = {},
     onStopAudio: () -> Unit = {},
+    onAnalyzeWithGemini: ((RecordedBark) -> Unit)? = null,
     onSpeakTranslation: (String) -> Unit = {},
     onToggleFavorite: (RecordedBark) -> Unit = {},
     onUpdateDogTag: (RecordedBark, String?) -> Unit = { _, _ -> },
@@ -153,27 +156,44 @@ fun PastRecordingsListContent(
         WeeklyBarkFrequencyCalculator.computeLast7DaysFromRecordings(recordings)
     }
 
+    val (avgDb, favCount, taggedCount) = remember(recordings) {
+        if (recordings.isEmpty()) {
+            Triple(0, 0, 0)
+        } else {
+            var dbSum = 0L
+            var favs = 0
+            var tagged = 0
+            for (bark in recordings) {
+                dbSum += bark.peakDb
+                if (bark.isFavorite) favs++
+                if (!bark.dogTag.isNullOrBlank()) tagged++
+            }
+            Triple((dbSum / recordings.size).toInt(), favs, tagged)
+        }
+    }
+
     val filteredRecordings = remember(recordings, searchQuery, selectedFilter) {
-        recordings
-            .filter { bark ->
-                when (selectedFilter) {
+        val hasQuery = searchQuery.isNotBlank()
+        if (selectedFilter == "All" && !hasQuery) {
+            recordings
+        } else {
+            recordings.filter { bark ->
+                val matchesFilter = when (selectedFilter) {
                     "Favorites" -> bark.isFavorite
                     "Urgent" -> bark.urgencyLevel.equals("HIGH", ignoreCase = true) ||
                         bark.urgencyLevel.equals("CRITICAL", ignoreCase = true)
                     "Tagged" -> !bark.dogTag.isNullOrBlank()
                     else -> true
                 }
-            }
-            .filter { bark ->
-                if (searchQuery.isBlank()) true
-                else {
+                val matchesSearch = !hasQuery ||
                     bark.translation.contains(searchQuery, ignoreCase = true) ||
-                        bark.petName.contains(searchQuery, ignoreCase = true) ||
-                        bark.vocalizationType.contains(searchQuery, ignoreCase = true) ||
-                        bark.detectedEmotion.contains(searchQuery, ignoreCase = true) ||
-                        (bark.dogTag?.contains(searchQuery, ignoreCase = true) == true)
-                }
+                    bark.petName.contains(searchQuery, ignoreCase = true) ||
+                    bark.vocalizationType.contains(searchQuery, ignoreCase = true) ||
+                    bark.detectedEmotion.contains(searchQuery, ignoreCase = true) ||
+                    (bark.dogTag?.contains(searchQuery, ignoreCase = true) == true)
+                matchesFilter && matchesSearch
             }
+        }
     }
 
     val timestampFormatter = remember {
@@ -260,8 +280,6 @@ fun PastRecordingsListContent(
 
         // Summary Telemetry Bar
         if (recordings.isNotEmpty()) {
-            val avgDb = recordings.map { it.peakDb }.average().toInt()
-            val favCount = recordings.count { it.isFavorite }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -321,7 +339,7 @@ fun PastRecordingsListContent(
                 FilterChip(
                     selected = selectedFilter == "Favorites",
                     onClick = { selectedFilter = "Favorites" },
-                    label = { Text("⭐ Favorites (${recordings.count { it.isFavorite }})") },
+                    label = { Text("⭐ Favorites ($favCount)") },
                     modifier = Modifier.testTag("recordings_filter_favorites")
                 )
             }
@@ -337,7 +355,7 @@ fun PastRecordingsListContent(
                 FilterChip(
                     selected = selectedFilter == "Tagged",
                     onClick = { selectedFilter = "Tagged" },
-                    label = { Text("🏷️ Tagged (${recordings.count { !it.dogTag.isNullOrBlank() }})") },
+                    label = { Text("🏷️ Tagged ($taggedCount)") },
                     modifier = Modifier.testTag("recordings_filter_tagged")
                 )
             }
@@ -420,7 +438,7 @@ fun PastRecordingsListContent(
                     .weight(1f)
                     .testTag("past_recordings_list")
             ) {
-                items(filteredRecordings, key = { it.id }) { bark ->
+                items(filteredRecordings, key = { it.id }, contentType = { "past_recording_item" }) { bark ->
                     val formattedTimestamp = remember(bark.timestamp) {
                         timestampFormatter.format(Date(bark.timestamp))
                     }
@@ -436,6 +454,7 @@ fun PastRecordingsListContent(
                         isPlayingAudio = isPlaying,
                         onPlayAudio = { bark.audioFilePath?.let(onPlayAudio) },
                         onStopAudio = onStopAudio,
+                        onAnalyzeWithGemini = onAnalyzeWithGemini?.let { callback -> { callback(bark) } },
                         onSpeakTranslation = { onSpeakTranslation(bark.translation) },
                         onShare = { shareTargetBark = bark },
                         onEditDogTag = { tagEditorTargetBark = bark },
@@ -468,28 +487,18 @@ fun PastRecordingsListContent(
     }
 
     if (showClearConfirmDialog) {
-        AlertDialog(
+        com.example.ui.components.BarkConfirmDialog(
             onDismissRequest = { showClearConfirmDialog = false },
-            title = { Text("Clear All Past Recordings?") },
-            text = {
-                Text("This will permanently remove all stored dog bark recordings and their translations from the Room database.")
+            onConfirm = {
+                onClearAllRecordings()
+                showClearConfirmDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onClearAllRecordings()
-                        showClearConfirmDialog = false
-                    },
-                    modifier = Modifier.testTag("confirm_clear_recordings_button")
-                ) {
-                    Text("Clear All", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirmDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+            title = "Clear All Past Recordings?",
+            message = "This will permanently remove all stored dog bark recordings and their translations from the Room database.",
+            confirmLabel = "Clear All",
+            icon = Icons.Default.DeleteSweep,
+            testTagName = "clear_recordings_dialog",
+            confirmButtonTestTag = "confirm_clear_recordings_button"
         )
     }
 
@@ -547,6 +556,7 @@ fun PastRecordingItemCard(
     isPlayingAudio: Boolean,
     onPlayAudio: () -> Unit,
     onStopAudio: () -> Unit,
+    onAnalyzeWithGemini: (() -> Unit)? = null,
     onSpeakTranslation: () -> Unit,
     onShare: () -> Unit,
     onEditDogTag: () -> Unit = {},
@@ -731,6 +741,21 @@ fun PastRecordingItemCard(
                                 imageVector = if (isPlayingAudio) Icons.Default.Stop else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlayingAudio) "Stop recording" else "Play recording",
                                 tint = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
+
+                    if (onAnalyzeWithGemini != null) {
+                        IconButton(
+                            onClick = onAnalyzeWithGemini,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("analyze_past_recording_${bark.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "Open Gemini audio result view",
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
                     }

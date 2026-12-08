@@ -120,10 +120,6 @@ fun RecordBarkScreen(
     val context = LocalContext.current
     val petProfiles by viewModel.petProfiles.collectAsStateWithLifecycle()
     val selectedPet by viewModel.selectedPet.collectAsStateWithLifecycle()
-    val isRecording by viewModel.isMediaRecording.collectAsStateWithLifecycle()
-    val durationSeconds by viewModel.mediaRecordingDurationSeconds.collectAsStateWithLifecycle()
-    val volumeDb by viewModel.mediaRecorderVolumeDb.collectAsStateWithLifecycle()
-    val waveform by viewModel.mediaRecorderWaveform.collectAsStateWithLifecycle()
     val lastRecordedSample by viewModel.lastRecordedSample.collectAsStateWithLifecycle()
     val currentlyPlayingBarkPath by viewModel.currentlyPlayingBarkPath.collectAsStateWithLifecycle()
     val recordedBarks by viewModel.recordedBarks.collectAsStateWithLifecycle()
@@ -255,138 +251,13 @@ fun RecordBarkScreen(
             }
         }
 
-        // Recording Studio Canvas Deck
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            border = BorderStroke(
-                width = if (isRecording) 2.dp else 1.dp,
-                color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = if (isRecording) 6.dp else 2.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Status Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .background(
-                                    color = if (isRecording) Color(0xFFE53935) else Color(0xFF43A047),
-                                    shape = CircleShape
-                                )
-                        )
-                        Text(
-                            text = if (isRecording) "RECORDING LIVE AUDIO" else if (lastRecordedSample != null) "SAMPLE READY" else "STUDIO READY",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isRecording) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    // Recording duration timer
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isRecording) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = if (isRecording) {
-                                String.format("%02d:%04.1fs", (durationSeconds / 60).toInt(), durationSeconds % 60)
-                            } else if (lastRecordedSample != null) {
-                                String.format("Sample: %.1fs", lastRecordedSample?.durationSeconds ?: 0f)
-                            } else "00:00.0s",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            color = if (isRecording) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Decibel Meter Progress Gauge
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Microphone Input Level",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${volumeDb.toInt()} dB",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (volumeDb > 70f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    val progressRatio = ((volumeDb - 30f) / 70f).coerceIn(0.05f, 1f)
-                    LinearProgressIndicator(
-                        progress = { progressRatio },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = when {
-                            volumeDb > 75f -> Color(0xFFE53935)
-                            volumeDb > 65f -> Color(0xFFFFB300)
-                            else -> Color(0xFF00897B)
-                        },
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Ambient (30dB)", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
-                        Text("🐾 Bark Threshold (70dB)", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
-                        Text("100dB", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
-                    }
-                }
-
-                // Dynamic Live Waveform Canvas
-                DynamicBarkWaveform(
-                    waveform = waveform,
-                    isRecording = isRecording,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(80.dp)
-                )
-
-                // Giant Recording Action Button
-                RecordButtonSection(
-                    isRecording = isRecording,
-                    hasPermission = hasMicPermission,
-                    onRequestPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                    onStartRecording = { viewModel.startMediaRecording() },
-                    onStopRecording = { viewModel.stopMediaRecordingForPreparation() }
-                )
-            }
-        }
+        // Recording Studio Canvas Deck (isolated so high-frequency metering ticks don't recompose parent Column)
+        RecordingStudioDeck(
+            viewModel = viewModel,
+            lastRecordedSample = lastRecordedSample,
+            hasMicPermission = hasMicPermission,
+            onRequestPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+        )
 
         // PREPARED ANALYSIS DECK: Shown when audio sample has been captured
         AnimatedVisibility(
@@ -565,6 +436,11 @@ fun DogProfileRecordingSelector(
                     DropdownMenu(
                         expanded = dropdownExpanded,
                         onDismissRequest = { dropdownExpanded = false },
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.testTag("dog_profile_dropdown_menu")
                     ) {
                         displayProfiles.forEach { pet ->
@@ -740,7 +616,7 @@ private fun RecordButtonSection(
                     Icon(
                         imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
                         contentDescription = if (isRecording) "Stop Recording" else "Start Recording",
-                        tint = Color.White,
+                        tint = if (isRecording) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -757,34 +633,203 @@ private fun RecordButtonSection(
 }
 
 @Composable
+private fun RecordingStudioDeck(
+    viewModel: BarkTalkViewModel,
+    lastRecordedSample: RecordedBarkSample?,
+    hasMicPermission: Boolean,
+    onRequestPermission: () -> Unit
+) {
+    val isRecording by viewModel.isMediaRecording.collectAsStateWithLifecycle()
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            width = if (isRecording) 2.dp else 1.dp,
+            color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isRecording) 6.dp else 2.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Status Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(
+                                color = if (isRecording) Color(0xFFE53935) else Color(0xFF43A047),
+                                shape = CircleShape
+                            )
+                    )
+                    Text(
+                        text = if (isRecording) "RECORDING LIVE AUDIO" else if (lastRecordedSample != null) "SAMPLE READY" else "STUDIO READY",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isRecording) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                StudioRecordingTimerBadge(
+                    viewModel = viewModel,
+                    isRecording = isRecording,
+                    lastRecordedSample = lastRecordedSample
+                )
+            }
+
+            // Decibel Meter Progress Gauge (isolated scope for dB ticks)
+            StudioDecibelMeterGauge(viewModel = viewModel)
+
+            // Dynamic Live Waveform Canvas (Draw-phase deferred)
+            DynamicBarkWaveform(
+                viewModel = viewModel,
+                isRecording = isRecording,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp)
+            )
+
+            // Giant Recording Action Button
+            RecordButtonSection(
+                isRecording = isRecording,
+                hasPermission = hasMicPermission,
+                onRequestPermission = onRequestPermission,
+                onStartRecording = { viewModel.startMediaRecording() },
+                onStopRecording = { viewModel.stopMediaRecordingForPreparation() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioRecordingTimerBadge(
+    viewModel: BarkTalkViewModel,
+    isRecording: Boolean,
+    lastRecordedSample: RecordedBarkSample?
+) {
+    val durationSeconds by viewModel.mediaRecordingDurationSeconds.collectAsStateWithLifecycle()
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (isRecording) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Text(
+            text = if (isRecording) {
+                String.format("%02d:%04.1fs", (durationSeconds / 60).toInt(), durationSeconds % 60)
+            } else if (lastRecordedSample != null) {
+                String.format("Sample: %.1fs", lastRecordedSample.durationSeconds)
+            } else "00:00.0s",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            color = if (isRecording) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun StudioDecibelMeterGauge(
+    viewModel: BarkTalkViewModel
+) {
+    val volumeDb by viewModel.mediaRecorderVolumeDb.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Microphone Input Level",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "${volumeDb.toInt()} dB",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (volumeDb > 70f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
+        }
+
+        val progressRatio = ((volumeDb - 30f) / 70f).coerceIn(0.05f, 1f)
+        LinearProgressIndicator(
+            progress = { progressRatio },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = when {
+                volumeDb > 75f -> Color(0xFFE53935)
+                volumeDb > 65f -> Color(0xFFFFB300)
+                else -> Color(0xFF00897B)
+            },
+            trackColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Ambient (30dB)", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
+            Text("🐾 Bark Threshold (70dB)", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+            Text("100dB", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
+        }
+    }
+}
+
+@Composable
 private fun DynamicBarkWaveform(
-    waveform: FloatArray,
+    viewModel: BarkTalkViewModel,
     isRecording: Boolean,
     modifier: Modifier = Modifier
 ) {
     val activeColor = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     val idleColor = MaterialTheme.colorScheme.outlineVariant
+    val waveformState = viewModel.mediaRecorderWaveform.collectAsStateWithLifecycle()
+    val barBrush = remember(isRecording, activeColor, idleColor) {
+        Brush.verticalGradient(
+            colors = if (isRecording) {
+                listOf(Color(0xFFE53935), Color(0xFFFF8A80))
+            } else {
+                listOf(activeColor, idleColor)
+            }
+        )
+    }
 
     Canvas(modifier = modifier) {
+        val waveform = waveformState.value
         val barCount = waveform.size
+        if (barCount <= 0) return@Canvas
         val barSpacing = 4.dp.toPx()
         val totalSpacing = barSpacing * (barCount - 1)
         val barWidth = ((size.width - totalSpacing) / barCount).coerceAtLeast(2.dp.toPx())
 
         for (i in 0 until barCount) {
-            val normalizedAmp = waveform.getOrElse(i) { 0.05f }.coerceIn(0.05f, 1.0f)
+            val normalizedAmp = waveform[i].coerceIn(0.05f, 1.0f)
             val barHeight = (size.height * normalizedAmp).coerceAtLeast(4.dp.toPx())
             val x = i * (barWidth + barSpacing)
             val y = (size.height - barHeight) / 2f
 
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = if (isRecording) {
-                        listOf(Color(0xFFE53935), Color(0xFFFF8A80))
-                    } else {
-                        listOf(activeColor, idleColor)
-                    }
-                ),
+                brush = barBrush,
                 topLeft = Offset(x, y),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
@@ -915,7 +960,7 @@ fun PreparedAudioAnalysisCard(
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
                                     contentDescription = if (isPlaying) "Stop Audio" else "Play Audio",
-                                    tint = Color.White,
+                                    tint = if (isPlaying) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }

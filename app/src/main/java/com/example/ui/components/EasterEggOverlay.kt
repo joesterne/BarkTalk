@@ -13,24 +13,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -42,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -119,14 +117,12 @@ fun PawConfettiCanvas(
             val color = palette[p.colorIndex].copy(alpha = 0.85f)
             val r = p.radiusDp.dp.toPx()
 
-            // Draw cute paw print cluster (main pad + 3 tiny toe beans)
             drawCircle(color = color, radius = r, center = Offset(x, y))
             val toeR = r * 0.45f
             drawCircle(color = color, radius = toeR, center = Offset(x - r * 0.85f, y - r * 0.95f))
             drawCircle(color = color, radius = toeR, center = Offset(x, y - r * 1.25f))
             drawCircle(color = color, radius = toeR, center = Offset(x + r * 0.85f, y - r * 0.95f))
 
-            // Add subtle floating sparkle ring on alternate particles
             if (p.colorIndex % 2 == 0) {
                 val angle = progress * 6.283f + p.phase
                 val sx = x + cos(angle) * r * 1.6f
@@ -138,7 +134,8 @@ fun PawConfettiCanvas(
 }
 
 /**
- * Celebratory modal dialog displayed when an Easter egg is discovered or triggered.
+ * Celebratory modal overlay displayed when an Easter egg is discovered or triggered,
+ * rendering animated paw confetti inside the same overlay window around the dialog card.
  */
 @Composable
 fun EasterEggUnlockedDialog(
@@ -148,110 +145,94 @@ fun EasterEggUnlockedDialog(
     onDismiss: () -> Unit,
     onOpenVault: () -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        PawConfettiCanvas()
-
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            modifier = Modifier.testTag("easter_egg_unlocked_dialog"),
-            icon = {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(64.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(event.egg.emoji, fontSize = 30.sp)
-                    }
-                }
-            },
-            title = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer
-                    ) {
-                        Text(
-                            text = if (event.isFirstDiscovery) "✨ SECRET EASTER EGG UNLOCKED!" else "✨ SECRET EASTER EGG TRIGGERED!",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = event.egg.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            },
-            text = {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = event.customMessage ?: event.egg.secretMessage,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.testTag("easter_egg_progress_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.EmojiEvents,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Badge: ${event.egg.badgeLabel} • $unlockedCount / $totalCount Found",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("easter_egg_dialog_awesome_button")
-                ) {
-                    Text("Woof! Awesome!")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenVault()
-                    },
-                    modifier = Modifier.testTag("easter_egg_open_vault_button")
-                ) {
-                    Text("Secret Vault ($unlockedCount/$totalCount)")
+    BarkModalDialog(
+        onDismissRequest = onDismiss,
+        title = event.egg.title,
+        subtitle = if (event.isFirstDiscovery) "✨ Secret Easter Egg Unlocked!" else "✨ Secret Easter Egg Triggered!",
+        headerBadgeContent = {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(event.egg.emoji, fontSize = 24.sp)
                 }
             }
-        )
+        },
+        testTagName = "easter_egg_unlocked_dialog",
+        overlayBackdrop = {
+            PawConfettiCanvas()
+        },
+        footerContent = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onOpenVault()
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("easter_egg_open_vault_button")
+            ) {
+                Text("Secret Vault ($unlockedCount/$totalCount)")
+            }
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("easter_egg_dialog_awesome_button")
+            ) {
+                Text("Woof! Awesome!")
+            }
+        }
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = event.customMessage ?: event.egg.secretMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("easter_egg_progress_pill")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EmojiEvents,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Badge: ${event.egg.badgeLabel} • $unlockedCount / $totalCount Found",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
     }
 }
 
 /**
- * Secret "Good Boy Vault" dialog showcasing discovered Easter eggs, cryptic hints
+ * Secret "Good Boy Vault" modal dialog showcasing discovered Easter eggs, cryptic hints
  * for locked secrets, and a Zoomies Mode toggle once unlocked.
  */
 @Composable
@@ -261,139 +242,124 @@ fun EasterEggVaultDialog(
     onToggleZoomiesMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
+    val totalCount = BarkEasterEgg.entries.size.coerceAtLeast(1)
+    val discoveryProgress = unlockedEggs.size.toFloat() / totalCount.toFloat()
+
+    BarkModalDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("easter_egg_vault_dialog"),
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Column {
-                    Text(
-                        text = "Secret Good Boy Vault",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${unlockedEggs.size} of ${BarkEasterEgg.entries.size} hidden secrets discovered",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (BarkEasterEgg.SNOOT_BOOP_ZOOMIES in unlockedEggs) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "⚡ Turbo Zoomies Badge",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Show celebratory Zoomies flair in the top bar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = zoomiesModeEnabled,
-                                onCheckedChange = { onToggleZoomiesMode() },
-                                modifier = Modifier.testTag("zoomies_mode_switch")
-                            )
-                        }
-                    }
-                }
-
-                BarkEasterEgg.entries.forEach { egg ->
-                    val isUnlocked = egg in unlockedEggs
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isUnlocked) {
-                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_egg_${egg.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (isUnlocked) {
-                                        Text(egg.emoji, fontSize = 18.sp)
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked Easter Egg",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isUnlocked) egg.title else "Locked Canine Secret",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (isUnlocked) egg.secretMessage else "Hint: ${egg.crypticHint}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
+        title = "Secret Good Boy Vault",
+        subtitle = "${unlockedEggs.size} of $totalCount hidden secrets discovered",
+        icon = Icons.Default.AutoAwesome,
+        testTagName = "easter_egg_vault_dialog",
+        footerContent = {
             OutlinedButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("close_easter_egg_vault_button")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("close_easter_egg_vault_button")
             ) {
                 Text("Close Vault")
             }
         }
-    )
+    ) {
+        LinearProgressIndicator(
+            progress = { discoveryProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+        )
+
+        if (BarkEasterEgg.SNOOT_BOOP_ZOOMIES in unlockedEggs) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "⚡ Turbo Zoomies Badge",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Show celebratory Zoomies flair in the top bar",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = zoomiesModeEnabled,
+                        onCheckedChange = { onToggleZoomiesMode() },
+                        modifier = Modifier.testTag("zoomies_mode_switch")
+                    )
+                }
+            }
+        }
+
+        BarkEasterEgg.entries.forEach { egg ->
+            val isUnlocked = egg in unlockedEggs
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isUnlocked) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isUnlocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_egg_${egg.id}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isUnlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isUnlocked) {
+                                Text(egg.emoji, fontSize = 18.sp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Locked Easter Egg",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isUnlocked) egg.title else "Locked Canine Secret",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isUnlocked) egg.secretMessage else "Hint: ${egg.crypticHint}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

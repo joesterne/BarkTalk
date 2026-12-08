@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +45,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Dialog that previews and exports recorded bark translation history logs into
+ * Modal dialog that previews and exports recorded bark translation history logs into
  * a shareable PDF document (via FileProvider ShareSheet or SAF CreateDocument).
  */
 @Composable
@@ -92,165 +91,171 @@ fun PdfExportDialog(
         if (logs.isNotEmpty()) logs.map { it.dominantPitchHz }.average().toInt() else 0
     }
 
-    AlertDialog(
+    BarkModalDialog(
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.testTag("pdf_export_dialog"),
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PictureAsPdf,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp)
-                )
-                Column {
-                    Text(
-                        text = "Export History to PDF",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Shareable A4 report with timestamps & AI translations",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = reportTitle,
-                    onValueChange = { reportTitle = it },
-                    label = { Text("PDF Report Title") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pdf_report_title_input")
-                )
-
-                // Report Preview Summary Card
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "PDF Contents Summary",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Text(
-                            text = "• Recorded Bark Logs Included: ${logs.size}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "• Acoustic Metrics: Avg $avgDb dB • Avg $avgPitch Hz",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "• Fields: Timestamp, Dog Profile, AI English Translation, Inner Thought & Urgency",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                lastExportedFileName?.let { fileName ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("pdf_generated_status_banner")
-                    ) {
-                        Text(
-                            text = "✓ Generated $fileName",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Action Buttons inside dialog for Share vs Save to Device
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val pdfFile = BarkHistoryPdfExporter.exportAndShareLogs(
-                                context = context,
-                                logs = logs,
-                                reportTitle = reportTitle.ifBlank { "BarkTalk Canine Translation History Report" }
-                            )
-                            lastExportedFileName = pdfFile.name
-                            onPdfGenerated?.invoke(pdfFile)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("confirm_share_pdf_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Generate & Share PDF")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val dateStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                            savePdfLauncher.launch("BarkTalk_History_$dateStamp.pdf")
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("save_pdf_to_device_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Save PDF to Device")
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
+        title = "Export History to PDF",
+        subtitle = "Shareable A4 report with timestamps & AI translations",
+        icon = Icons.Default.PictureAsPdf,
+        testTagName = "pdf_export_dialog",
+        footerContent = {
             TextButton(
                 onClick = onDismissRequest,
-                modifier = Modifier.testTag("close_pdf_dialog_button")
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("close_pdf_dialog_button")
             ) {
                 Text("Close")
             }
         }
-    )
+    ) {
+        OutlinedTextField(
+            value = reportTitle,
+            onValueChange = { reportTitle = it },
+            label = { Text("PDF Report Title") },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pdf_report_title_input")
+        )
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Description,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "PDF Contents Summary",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PdfStatPill(label = "Entries", value = "${logs.size}", modifier = Modifier.weight(1f))
+                    PdfStatPill(label = "Avg Volume", value = "$avgDb dB", modifier = Modifier.weight(1f))
+                    PdfStatPill(label = "Avg Pitch", value = "$avgPitch Hz", modifier = Modifier.weight(1f))
+                }
+
+                Text(
+                    text = "Includes timestamps, active dog profile, AI translations, inner thoughts & urgency badges.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        lastExportedFileName?.let { fileName ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("pdf_generated_status_banner")
+            ) {
+                Text(
+                    text = "✓ Generated $fileName",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    val pdfFile = BarkHistoryPdfExporter.exportAndShareLogs(
+                        context = context,
+                        logs = logs,
+                        reportTitle = reportTitle.ifBlank { "BarkTalk Canine Translation History Report" }
+                    )
+                    lastExportedFileName = pdfFile.name
+                    onPdfGenerated?.invoke(pdfFile)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("confirm_share_pdf_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Generate & Share PDF")
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val dateStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                    savePdfLauncher.launch("BarkTalk_History_$dateStamp.pdf")
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("save_pdf_to_device_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Save PDF to Device")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfStatPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }

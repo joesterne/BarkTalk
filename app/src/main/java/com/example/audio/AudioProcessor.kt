@@ -103,36 +103,38 @@ class AudioProcessor {
                 while (isActive && _isRecording.value) {
                     val readSize = audioRecord?.read(shortBuffer, 0, shortBuffer.size) ?: 0
                     if (readSize > 0) {
-                        // 1. Calculate RMS and dB
-                        var sumSquares = 0.0
+                        // 1. Calculate RMS and dB using integer Long accumulation
+                        var sumSquares = 0L
                         for (i in 0 until readSize) {
-                            val sample = shortBuffer[i].toDouble()
+                            val sample = shortBuffer[i].toLong()
                             sumSquares += sample * sample
                         }
-                        val rms = sqrt(sumSquares / readSize)
+                        val rms = sqrt(sumSquares.toDouble() / readSize)
                         val db = if (rms > 0.0) {
-                            (20 * log10(rms / 32767.0) + 90.0).toFloat().coerceIn(0f, 100f)
+                            (20.0 * log10(rms / 32767.0) + 90.0).toFloat().coerceIn(0f, 100f)
                         } else 0f
 
                         _liveVolumeDb.value = db
 
-                        // 2. Pitch estimation via simplified autocorrelation
-                        val estimatedPitch = estimateFundamentalPitch(shortBuffer, readSize, sampleRate)
-                        if (estimatedPitch in 80..1500) {
-                            _livePitchHz.value = estimatedPitch
-                            if (estimatedPitch > peakPitch) {
-                                peakPitch = estimatedPitch
+                        // 2. Skip expensive pitch autocorrelation on silent/noise-floor chunks
+                        if (db >= 25f) {
+                            val estimatedPitch = estimateFundamentalPitch(shortBuffer, readSize, sampleRate)
+                            if (estimatedPitch in 80..1500) {
+                                _livePitchHz.value = estimatedPitch
+                                if (estimatedPitch > peakPitch) {
+                                    peakPitch = estimatedPitch
+                                }
                             }
                         }
 
                         // 3. Downsample to live waveform bars
-                        val step = readSize / 40
+                        val step = (readSize / 40).coerceAtLeast(1)
                         for (i in 0 until 40) {
                             val sIdx = (i * step).coerceIn(0, readSize - 1)
                             val norm = (abs(shortBuffer[sIdx].toInt()) / 32768f).coerceIn(0.05f, 1.0f)
                             waveformAccumulator[i] = norm
                         }
-                        _liveWaveform.value = waveformAccumulator.clone()
+                        _liveWaveform.value = waveformAccumulator.copyOf()
 
                         // Vocalization burst detector (threshold ~ 48dB)
                         if (db > 48f) {
@@ -189,21 +191,54 @@ class AudioProcessor {
         _liveWaveform.value = FloatArray(40) { 0.05f }
     }
 
-    private fun estimateFundamentalPitch(buffer: ShortArray, size: Int, sampleRate: Int): Int {
+    internal fun estimateFundamentalPitch(buffer: ShortArray, size: Int, sampleRate: Int): Int {
         val minPeriod = sampleRate / 1200 // Max ~1200Hz
         val maxPeriod = sampleRate / 80   // Min ~80Hz
-        if (size <= maxPeriod) return 0
+        val usableSize = size.coerceAtMost(buffer.size)
+        if (usableSize <= maxPeriod) return 0
 
-        var bestPeriod = 0
-        var maxCorrelation = 0.0
+        // Quick energy check to avoid scanning silent buffers
+        var energy = 0L
+        for (i in 0 until usableSize step 4) {
+            val s = buffer[i].toLong()
+            energy += s * s
+        }
+        if (energy <= 0L) return 0
 
-        for (lag in minPeriod..maxPeriod) {
-            var sum = 0.0
-            for (i in 0 until (size - lag)) {
-                sum += buffer[i].toDouble() * buffer[i + lag].toDouble()
+        // Coarse pass: lag step 2, sample stride 2 using integer Long arithmetic
+        var bestCoarseLag = 0
+        var maxCorrelation = 0L
+        for (lag in minPeriod..maxPeriod step 2) {
+            var sum = 0L
+            val limit = usableSize - lag
+            var i = 0
+            while (i < limit) {
+                sum += buffer[i].toLong() * buffer[i + lag].toLong()
+                i += 2
             }
             if (sum > maxCorrelation) {
                 maxCorrelation = sum
+                bestCoarseLag = lag
+            }
+        }
+
+        if (bestCoarseLag == 0) return 0
+
+        // Fine refinement around best coarse lag (+/- 1 lag)
+        var bestPeriod = bestCoarseLag
+        var bestFineCorrelation = Long.MIN_VALUE
+        val refineStart = (bestCoarseLag - 1).coerceAtLeast(minPeriod)
+        val refineEnd = (bestCoarseLag + 1).coerceAtMost(maxPeriod)
+        for (lag in refineStart..refineEnd) {
+            var sum = 0L
+            val limit = usableSize - lag
+            var i = 0
+            while (i < limit) {
+                sum += buffer[i].toLong() * buffer[i + lag].toLong()
+                i += 2
+            }
+            if (sum > bestFineCorrelation) {
+                bestFineCorrelation = sum
                 bestPeriod = lag
             }
         }

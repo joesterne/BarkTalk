@@ -657,5 +657,199 @@ class ExampleUnitTest {
         assertTrue(forestLight.primary != oceanDark.primary)
         assertTrue(amberLight.background != oceanDark.background)
     }
-}
 
+    @Test
+    fun testDogAiTranslator_modelConfigAndTimeouts() {
+        assertEquals("gemini-4-hydrogen", com.example.ai.DogAiTranslator.PRIMARY_MODEL_NAME)
+        assertEquals("gemini-3.5-flash-lite", com.example.ai.DogAiTranslator.FALLBACK_MODEL_NAME)
+        assertEquals(25_000L, com.example.ai.DogAiTranslator.PRIMARY_TIMEOUT_MS)
+        assertEquals(35_000L, com.example.ai.DogAiTranslator.FALLBACK_TIMEOUT_MS)
+        assertEquals(4096, com.example.ai.DogAiTranslator.MAX_OUTPUT_TOKENS)
+    }
+
+    @Test
+    fun testDogAiTranslator_detectAudioMimeTypeAndInspectFile() {
+        assertEquals("audio/mp4", com.example.ai.DogAiTranslator.detectAudioMimeType("bark_clip.m4a"))
+        assertEquals("audio/wav", com.example.ai.DogAiTranslator.detectAudioMimeType("/tmp/sample.WAV"))
+        assertEquals("audio/mpeg", com.example.ai.DogAiTranslator.detectAudioMimeType("woof.mp3"))
+        assertEquals("audio/ogg", com.example.ai.DogAiTranslator.detectAudioMimeType("howl.ogg"))
+        assertEquals("audio/flac", com.example.ai.DogAiTranslator.detectAudioMimeType("bark.flac"))
+        assertEquals("audio/aac", com.example.ai.DogAiTranslator.detectAudioMimeType("yip.aac"))
+
+        val tempAudio = java.io.File.createTempFile("bark_unit_test", ".m4a")
+        tempAudio.writeBytes(ByteArray(3072))
+        val meta = com.example.ai.DogAiTranslator.inspectAudioFile(tempAudio.absolutePath)
+        assertNotNull(meta)
+        assertEquals("audio/mp4", meta?.mimeType)
+        assertEquals(3072L, meta?.fileSizeBytes)
+        assertEquals(3L, meta?.fileSizeKb)
+
+        tempAudio.delete()
+        assertEquals(null, com.example.ai.DogAiTranslator.inspectAudioFile(tempAudio.absolutePath))
+    }
+
+    @Test
+    fun testDogAiTranslator_buildPromptWithAudioFile() {
+        val pet = com.example.data.PetProfile(
+            name = "Biscuit",
+            breed = "Pembroke Welsh Corgi",
+            age = 5,
+            ageYears = 5,
+            personality = "Excited Zoomer",
+            favoriteTreat = "Peanut Butter"
+        )
+        val analysis = processor.classifyAcoustics(pitchHz = 560, volumeDb = 80, durationChunks = 3)
+        val meta = com.example.ai.AudioFileMetadata(
+            fileName = "biscuit_doorbell.m4a",
+            mimeType = "audio/mp4",
+            fileSizeBytes = 16384L,
+            filePath = "/tmp/biscuit_doorbell.m4a"
+        )
+
+        val audioPrompt = com.example.ai.DogAiTranslator.buildTranslationPrompt(pet, analysis, meta)
+        assertTrue(audioPrompt.contains("biscuit_doorbell.m4a"))
+        assertTrue(audioPrompt.contains("audio/mp4"))
+        assertTrue(audioPrompt.contains("Pembroke Welsh Corgi"))
+        assertTrue(audioPrompt.contains("Excited Zoomer"))
+        assertTrue(audioPrompt.contains("560 Hz"))
+
+        val telemetryOnlyPrompt = com.example.ai.DogAiTranslator.buildTranslationPrompt(pet, analysis, null)
+        assertTrue(!telemetryOnlyPrompt.contains("biscuit_doorbell.m4a"))
+    }
+
+    @Test
+    fun testLightModeScheme_providesHighLuminanceLightSurfaces() {
+        val lightScheme = com.example.ui.theme.resolveColorScheme(
+            com.example.ui.theme.BarkColorPalette.GOLDEN_AMBER,
+            darkTheme = false
+        )
+        val darkScheme = com.example.ui.theme.resolveColorScheme(
+            com.example.ui.theme.BarkColorPalette.GOLDEN_AMBER,
+            darkTheme = true
+        )
+
+        assertEquals(com.example.ui.theme.BackgroundLight, lightScheme.background)
+        assertEquals(com.example.ui.theme.SurfaceLight, lightScheme.surface)
+        assertEquals(com.example.ui.theme.BackgroundDark, darkScheme.background)
+        assertTrue(lightScheme.background != darkScheme.background)
+        assertEquals(com.example.ui.theme.ThemeDarkMode.LIGHT, com.example.ui.theme.ThemeDarkMode.fromId("light"))
+    }
+
+    @Test
+    fun testAudioProcessor_estimateFundamentalPitch_accuracyAndSilenceSkip() {
+        val sampleRate = 16000
+        val size = 1024
+
+        // Silent buffer must return 0
+        val silent = ShortArray(size)
+        assertEquals(0, processor.estimateFundamentalPitch(silent, size, sampleRate))
+
+        // Synthetic 220 Hz sine wave
+        val sine220 = ShortArray(size) { i ->
+            (16000.0 * kotlin.math.sin(2.0 * kotlin.math.PI * 220.0 * i / sampleRate)).toInt().toShort()
+        }
+        val detected220 = processor.estimateFundamentalPitch(sine220, size, sampleRate)
+        assertTrue("Expected ~220Hz, got $detected220", detected220 in 210..230)
+
+        // Synthetic 500 Hz sine wave
+        val sine500 = ShortArray(size) { i ->
+            (16000.0 * kotlin.math.sin(2.0 * kotlin.math.PI * 500.0 * i / sampleRate)).toInt().toShort()
+        }
+        val detected500 = processor.estimateFundamentalPitch(sine500, size, sampleRate)
+        assertTrue("Expected ~500Hz, got $detected500", detected500 in 485..515)
+    }
+
+    @Test
+    fun testWeeklyBarkFrequencyCalculator_combinedDeduplicationAndBucketing() {
+        val now = 1731420000000L
+        val oneDayMs = 24L * 60 * 60 * 1000L
+
+        val logs = listOf(
+            com.example.data.TranslationLog(
+                id = 1L,
+                petId = 1L,
+                petName = "Barnaby",
+                petBreed = "Golden Retriever",
+                timestamp = now - 3600_000L,
+                vocalizationType = "Rapid Alarm Bark",
+                dominantPitchHz = 500,
+                intensityDb = 80,
+                urgencyLevel = "HIGH",
+                englishTranslation = "Doorbell!"
+            ),
+            com.example.data.TranslationLog(
+                id = 2L,
+                petId = 1L,
+                petName = "Barnaby",
+                petBreed = "Golden Retriever",
+                timestamp = now - (3 * oneDayMs),
+                vocalizationType = "Howl",
+                dominantPitchHz = 360,
+                intensityDb = 72,
+                urgencyLevel = "LOW",
+                englishTranslation = "Howling!"
+            )
+        )
+
+        val recordings = listOf(
+            // Duplicate of log 1 within 2000ms window -> should be deduplicated
+            com.example.data.RecordedBark(
+                id = 10L,
+                timestamp = now - 3600_000L + 500L,
+                translation = "Doorbell!",
+                peakDb = 80,
+                dominantPitchHz = 500,
+                vocalizationType = "Rapid Alarm Bark",
+                urgencyLevel = "HIGH"
+            ),
+            // Distinct recording today -> should be counted
+            com.example.data.RecordedBark(
+                id = 11L,
+                timestamp = now - 1800_000L,
+                translation = "Play time!",
+                peakDb = 66,
+                dominantPitchHz = 610,
+                vocalizationType = "Playful Yip",
+                urgencyLevel = "LOW"
+            )
+        )
+
+        val buckets = com.example.ui.components.WeeklyBarkFrequencyCalculator.computeLast7DaysCombined(
+            logs = logs,
+            recordings = recordings,
+            referenceTimeMillis = now
+        )
+
+        assertEquals(7, buckets.size)
+        assertEquals(3, buckets.sumOf { it.totalCount })
+        val today = buckets.last()
+        assertTrue(today.isToday)
+        assertEquals(2, today.totalCount)
+        assertEquals(1, today.highUrgencyCount)
+        assertEquals(1, today.standardCount)
+        assertEquals(73, today.averageDb)
+
+        val threeDaysAgo = buckets[3]
+        assertEquals(1, threeDaysAgo.totalCount)
+        assertEquals("Howl", threeDaysAgo.dominantVocalization)
+    }
+
+    @Test
+    fun testSoundboardSweepSynthesis_allIdsProduceNonEmptyPcm() {
+        val player = CanineSoundboardPlayer()
+        val sweepIds = listOf(
+            "playful_chuff",
+            "warning_growl",
+            "curious_headtilt",
+            "good_dog",
+            "recall_whistle",
+            "outside_walk",
+            "treat_dinner",
+            "pack_howl"
+        )
+        sweepIds.forEach { id ->
+            val pcm = player.getPreRecordedPcmSamples(id, sampleRate = 44100)
+            assertTrue("Expected non-empty PCM for $id", pcm.isNotEmpty())
+        }
+    }
+}

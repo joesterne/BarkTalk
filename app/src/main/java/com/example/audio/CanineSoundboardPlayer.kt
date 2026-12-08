@@ -10,8 +10,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
@@ -62,6 +66,7 @@ class CanineSoundboardPlayer {
     private val TAG = "SoundboardPlayer"
     private var playbackJob: Job? = null
     private val preRecordedSampleCache = java.util.concurrent.ConcurrentHashMap<String, ShortArray>()
+    private val prewarmStarted = AtomicBoolean(false)
 
     private val _currentlyPlayingId = MutableStateFlow<String?>(null)
     val currentlyPlayingId: StateFlow<String?> = _currentlyPlayingId.asStateFlow()
@@ -291,6 +296,21 @@ class CanineSoundboardPlayer {
         }
     }
 
+    /**
+     * Pre-synthesizes and caches soundboard PCM waveforms asynchronously on a background thread
+     * so first-tap playback is instantaneous.
+     */
+    fun prewarmCacheAsync(scope: CoroutineScope, sampleRate: Int = 44100) {
+        if (!prewarmStarted.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.Default) {
+            for (item in SOUNDBOARD_ITEMS) {
+                if (!isActive) break
+                getPreRecordedPcmSamples(item.id, sampleRate)
+                yield()
+            }
+        }
+    }
+
     fun playSound(item: SoundboardItem, scope: CoroutineScope) {
         playbackJob?.cancel()
         _currentlyPlayingId.value = item.id
@@ -362,39 +382,59 @@ class CanineSoundboardPlayer {
         var phase = 0.0
         var noiseState = seed
 
+        val twoPi = 2.0 * PI
+        val twoPiOverSr = twoPi / sampleRate
+        val invSampleRate = 1.0 / sampleRate
+        val invTotalSamples = 1.0 / totalSamples
+        val attackTime = 0.02
+        val invAttackTime = 1.0 / attackTime
+        val invDecayWindow = 1.0 / (durationSec - attackTime).coerceAtLeast(1e-4)
+        val tonalScale = 1.0 - breathNoiseRatio
+        val invNoiseMax = 2.0 / 0x7FFFFFFF.toDouble()
+        val harmonicCount = harmonics.size
+
         for (i in 0 until totalSamples) {
-            val t = i.toDouble() / sampleRate
-            val progress = i.toDouble() / totalSamples
+            val t = i * invSampleRate
+            val progress = i * invTotalSamples
 
             // Canine pitch envelope: downward glide over the duration
             val freq = (fundamentalHz - pitchDroopHz * progress.pow(0.65)).coerceAtLeast(80.0)
 
-            phase += 2.0 * PI * freq / sampleRate
-            if (phase > 2.0 * PI) phase -= 2.0 * PI
+            phase += twoPiOverSr * freq
+            if (phase > twoPi) phase -= twoPi
 
-            // Stack harmonics with formant structure
+            // Stack harmonics via Chebyshev/angle-addition recurrence (only 1 sin + 1 cos per sample)
             var tonalWave = 0.0
-            for ((idx, weight) in harmonics.withIndex()) {
-                val h = idx + 1
-                tonalWave += weight * sin(phase * h)
+            if (harmonicCount > 0) {
+                val s1 = sin(phase)
+                val c1 = cos(phase)
+                var sH = s1
+                var cH = c1
+                tonalWave = harmonics[0] * sH
+                for (idx in 1 until harmonicCount) {
+                    val nextS = sH * c1 + cH * s1
+                    val nextC = cH * c1 - sH * s1
+                    sH = nextS
+                    cH = nextC
+                    tonalWave += harmonics[idx] * sH
+                }
             }
 
             // Aspiration breath noise (gives authentic bark puff)
             noiseState = (noiseState * 1103515245L + 12345L) and 0x7FFFFFFF
-            val whiteNoise = (noiseState.toDouble() / 0x7FFFFFFF) * 2.0 - 1.0
+            val whiteNoise = noiseState * invNoiseMax - 1.0
             val noiseMod = whiteNoise * breathNoiseRatio
 
-            // Canine bark envelope: sharp 18ms attack, rounded crest, natural decay
-            val attackTime = 0.02
-            val envelope = when {
-                t < attackTime -> (t / attackTime) * (t / attackTime)
-                else -> {
-                    val decayProg = (t - attackTime) / (durationSec - attackTime)
-                    exp(-4.2 * decayProg)
-                }
+            // Canine bark envelope: sharp 20ms attack, rounded crest, natural decay
+            val envelope = if (t < attackTime) {
+                val a = t * invAttackTime
+                a * a
+            } else {
+                val decayProg = (t - attackTime) * invDecayWindow
+                exp(-4.2 * decayProg)
             }
 
-            val combined = (tonalWave * (1.0 - breathNoiseRatio) + noiseMod) * envelope
+            val combined = (tonalWave * tonalScale + noiseMod) * envelope
             buffer[i] = (combined * 30000.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return buffer
@@ -457,13 +497,21 @@ class CanineSoundboardPlayer {
                 val totalDuration = 0.6
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invTotal = 1.0 / totalSamples
+                var phase = 0.0
                 for (i in 0 until totalSamples) {
-                    val t = i.toDouble() / sampleRate
-                    val prog = i.toDouble() / totalSamples
+                    val prog = i * invTotal
                     val freq = 460.0 + 160.0 * prog
+                    phase += twoPiOverSr * freq
+                    if (phase > twoPi) phase -= twoPi
+                    val s1 = sin(phase)
+                    val c1 = cos(phase)
+                    val s2 = 2.0 * s1 * c1
                     val env = sin(prog * PI) * exp(-2.0 * prog)
-                    val wave = (sin(2 * PI * freq * t) + 0.4 * sin(4 * PI * freq * t)) * env
-                    buffer[i] = (wave * 28000).toInt().coerceIn(-32767, 32767).toShort()
+                    val wave = (s1 + 0.4 * s2) * env
+                    buffer[i] = (wave * 28000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 buffer
             }
@@ -504,13 +552,25 @@ class CanineSoundboardPlayer {
                 // Guttural 165Hz chest growl transitioning into warning snap
                 val growlSamples = (sampleRate * 0.45).toInt()
                 val growlBuffer = ShortArray(growlSamples)
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invSr = 1.0 / sampleRate
+                val invGrowl = 1.0 / growlSamples
+                var phase = 0.0
                 for (i in 0 until growlSamples) {
-                    val t = i.toDouble() / sampleRate
-                    val prog = i.toDouble() / growlSamples
-                    val freq = 165.0 + 15.0 * sin(2 * PI * 18.0 * t) // Guttural modulation
+                    val t = i * invSr
+                    val prog = i * invGrowl
+                    val freq = 165.0 + 15.0 * sin(twoPi * 18.0 * t) // Guttural modulation
+                    phase += twoPiOverSr * freq
+                    if (phase > twoPi) phase -= twoPi
+                    val s1 = sin(phase)
+                    val c1 = cos(phase)
+                    val s2 = 2.0 * s1 * c1
+                    val c2 = 2.0 * c1 * c1 - 1.0
+                    val s3 = s2 * c1 + c2 * s1
                     val env = sin(prog * PI * 0.5)
-                    val wave = (sin(2 * PI * freq * t) + 0.7 * sin(4 * PI * freq * t) + 0.4 * sin(6 * PI * freq * t)) * env
-                    growlBuffer[i] = (wave * 26000).toInt().coerceIn(-32767, 32767).toShort()
+                    val wave = (s1 + 0.7 * s2 + 0.4 * s3) * env
+                    growlBuffer[i] = (wave * 26000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 val snapBark = synthesizeBarkPulse(
                     sampleRate = sampleRate,
@@ -547,13 +607,20 @@ class CanineSoundboardPlayer {
                 val totalDuration = 0.65
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invTotal = 1.0 / totalSamples
+                var phase = 0.0
                 for (i in 0 until totalSamples) {
-                    val t = i.toDouble() / sampleRate
-                    val prog = i.toDouble() / totalSamples
+                    val prog = i * invTotal
                     val freq = 360.0 + 220.0 * prog.pow(1.3)
+                    phase += twoPiOverSr * freq
+                    if (phase > twoPi) phase -= twoPi
+                    val s1 = sin(phase)
+                    val c1 = cos(phase)
                     val env = sin(prog * PI)
-                    val wave = (sin(2 * PI * freq * t) + 0.3 * sin(4 * PI * freq * t)) * env
-                    buffer[i] = (wave * 27000).toInt().coerceIn(-32767, 32767).toShort()
+                    val wave = (s1 + 0.3 * (2.0 * s1 * c1)) * env
+                    buffer[i] = (wave * 27000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 buffer
             }
@@ -577,18 +644,24 @@ class CanineSoundboardPlayer {
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
                 val pulseSamples = totalSamples / 3
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invPulse = 1.0 / pulseSamples
                 for (p in 0 until 3) {
                     val startFreq = 700.0 + (p * 200.0)
-                    val endFreq = startFreq + 350.0
+                    var phase = 0.0
                     for (i in 0 until pulseSamples) {
                         val globalIdx = p * pulseSamples + i
                         if (globalIdx >= totalSamples) break
-                        val t = i.toDouble() / sampleRate
-                        val progress = i.toDouble() / pulseSamples
-                        val freq = startFreq + (endFreq - startFreq) * progress
+                        val progress = i * invPulse
+                        val freq = startFreq + 350.0 * progress
+                        phase += twoPiOverSr * freq
+                        if (phase > twoPi) phase -= twoPi
+                        val s1 = sin(phase)
+                        val c1 = cos(phase)
                         val env = sin(progress * PI)
-                        val wave = (sin(2 * PI * freq * t) + 0.3 * sin(4 * PI * freq * t)) * env
-                        buffer[globalIdx] = (wave * 26000).toInt().coerceIn(-32767, 32767).toShort()
+                        val wave = (s1 + 0.3 * (2.0 * s1 * c1)) * env
+                        buffer[globalIdx] = (wave * 26000.0).toInt().coerceIn(-32767, 32767).toShort()
                     }
                 }
                 buffer
@@ -597,17 +670,26 @@ class CanineSoundboardPlayer {
                 val totalDuration = 1.3
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invSr = 1.0 / sampleRate
+                val invTotal = 1.0 / totalSamples
+                var phase = 0.0
                 for (i in 0 until totalSamples) {
-                    val t = i.toDouble() / sampleRate
-                    val progress = i.toDouble() / totalSamples
-                    val baseFreq = 4600.0 + 400.0 * sin(2 * PI * 6.0 * t)
+                    val t = i * invSr
+                    val progress = i * invTotal
+                    val baseFreq = 4600.0 + 400.0 * sin(twoPi * 6.0 * t)
+                    phase += twoPiOverSr * baseFreq
+                    if (phase > twoPi) phase -= twoPi
                     val envelope = when {
-                        progress < 0.1 -> progress / 0.1
+                        progress < 0.1 -> progress * 10.0
                         progress > 0.85 -> (1.0 - progress) / 0.15
                         else -> 1.0
                     }
-                    val wave = (sin(2 * PI * baseFreq * t) + 0.2 * sin(4 * PI * baseFreq * t)) * envelope
-                    buffer[i] = (wave * 24000).toInt().coerceIn(-32767, 32767).toShort()
+                    val s1 = sin(phase)
+                    val c1 = cos(phase)
+                    val wave = (s1 + 0.2 * (2.0 * s1 * c1)) * envelope
+                    buffer[i] = (wave * 24000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 buffer
             }
@@ -616,20 +698,28 @@ class CanineSoundboardPlayer {
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
                 val mid = totalSamples / 2
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invMid = 1.0 / mid
+                val invRem = 1.0 / (totalSamples - mid)
+                var phase1 = 0.0
+                val phaseStep1 = twoPiOverSr * 440.0
                 for (i in 0 until mid) {
-                    val t = i.toDouble() / sampleRate
-                    val env = sin((i.toDouble() / mid) * PI)
-                    val wave = sin(2 * PI * 440.0 * t) * env
-                    buffer[i] = (wave * 28000).toInt().coerceIn(-32767, 32767).toShort()
+                    phase1 += phaseStep1
+                    val env = sin((i * invMid) * PI)
+                    val wave = sin(phase1) * env
+                    buffer[i] = (wave * 28000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
+                var phase2 = 0.0
                 for (i in mid until totalSamples) {
                     val sub = i - mid
-                    val t = sub.toDouble() / sampleRate
-                    val prog = sub.toDouble() / (totalSamples - mid)
+                    val prog = sub * invRem
                     val freq = 520.0 + 330.0 * prog
+                    phase2 += twoPiOverSr * freq
+                    if (phase2 > twoPi) phase2 -= twoPi
                     val env = sin(prog * PI)
-                    val wave = sin(2 * PI * freq * t) * env
-                    buffer[i] = (wave * 28000).toInt().coerceIn(-32767, 32767).toShort()
+                    val wave = sin(phase2) * env
+                    buffer[i] = (wave * 28000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 buffer
             }
@@ -637,15 +727,20 @@ class CanineSoundboardPlayer {
                 val totalDuration = 1.2
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
+                val twoPi = 2.0 * PI
+                val invSr = 1.0 / sampleRate
+                val f1 = twoPi * 1174.0
+                val f2 = twoPi * 2349.0
+                val fSqueak = twoPi * 850.0
                 for (i in 0 until totalSamples) {
-                    val t = i.toDouble() / sampleRate
-                    val chime = (sin(2 * PI * 1174.0 * t) + 0.5 * sin(2 * PI * 2349.0 * t)) * exp(-3.5 * t)
+                    val t = i * invSr
+                    val chime = (sin(f1 * t) + 0.5 * sin(f2 * t)) * exp(-3.5 * t)
                     val squeakTime = t - 0.45
-                    val squeak = if (squeakTime > 0) {
-                        sin(2 * PI * 850.0 * squeakTime) * exp(-6.0 * squeakTime)
+                    val squeak = if (squeakTime > 0.0) {
+                        sin(fSqueak * squeakTime) * exp(-6.0 * squeakTime)
                     } else 0.0
                     val combined = (chime * 0.7 + squeak * 0.5)
-                    buffer[i] = (combined * 28000).toInt().coerceIn(-32767, 32767).toShort()
+                    buffer[i] = (combined * 28000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 buffer
             }
@@ -653,17 +748,29 @@ class CanineSoundboardPlayer {
                 val totalDuration = 2.0
                 val totalSamples = (sampleRate * totalDuration).toInt()
                 val buffer = ShortArray(totalSamples)
+                val twoPi = 2.0 * PI
+                val twoPiOverSr = twoPi / sampleRate
+                val invSr = 1.0 / sampleRate
+                val invTotal = 1.0 / totalSamples
+                var phase = 0.0
                 for (i in 0 until totalSamples) {
-                    val t = i.toDouble() / sampleRate
-                    val prog = i.toDouble() / totalSamples
+                    val t = i * invSr
+                    val prog = i * invTotal
                     val freq = when {
                         prog < 0.3 -> 280.0 + (prog / 0.3) * 260.0
-                        prog < 0.7 -> 540.0 + 20.0 * sin(2 * PI * 4.0 * t)
+                        prog < 0.7 -> 540.0 + 20.0 * sin(twoPi * 4.0 * t)
                         else -> 540.0 - ((prog - 0.7) / 0.3) * 180.0
                     }
+                    phase += twoPiOverSr * freq
+                    if (phase > twoPi) phase -= twoPi
+                    val s1 = sin(phase)
+                    val c1 = cos(phase)
+                    val s2 = 2.0 * s1 * c1
+                    val c2 = 2.0 * c1 * c1 - 1.0
+                    val s3 = s2 * c1 + c2 * s1
                     val env = sin(prog * PI)
-                    val wave = (sin(2 * PI * freq * t) + 0.35 * sin(4 * PI * freq * t) + 0.15 * sin(6 * PI * freq * t)) * env
-                    buffer[i] = (wave * 27000).toInt().coerceIn(-32767, 32767).toShort()
+                    val wave = (s1 + 0.35 * s2 + 0.15 * s3) * env
+                    buffer[i] = (wave * 27000.0).toInt().coerceIn(-32767, 32767).toShort()
                 }
                 buffer
             }

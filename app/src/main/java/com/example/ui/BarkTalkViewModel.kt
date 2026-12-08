@@ -5,14 +5,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import android.util.Log
 import com.example.ai.AvatarGenerationState
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
 import com.example.ai.DogAiTranslator
 import com.example.ai.DogTranslationResult
 import com.example.ai.PetAvatarGenerator
 import com.example.ai.TranslationState
 import com.example.audio.AcousticAnalysis
 import com.example.audio.AudioProcessor
+import com.example.audio.BarkMediaRecorder
 import com.example.audio.CanineSoundboardPlayer
+import com.example.audio.RecordedBarkSample
 import com.example.audio.SoundboardItem
+import java.io.File
+import java.io.FileOutputStream
 import com.example.data.AppDatabase
 import com.example.data.PetProfile
 import com.example.data.TranslationLog
@@ -48,6 +55,10 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
     private val petAvatarGenerator = PetAvatarGenerator()
     private val notificationHelper = NotificationHelper(application)
     private val ttsPlayer = CanineTtsPlayer(application)
+
+    init {
+        soundboardPlayer.prewarmCacheAsync(viewModelScope)
+    }
 
     val petProfiles: StateFlow<List<PetProfile>> = petProfileRepository.allProfiles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -140,6 +151,11 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
     fun setThemeDarkMode(mode: ThemeDarkMode) {
         _selectedDarkMode.value = mode
         prefs.edit().putString("theme_dark_mode", mode.id).apply()
+    }
+
+    fun toggleLightDarkQuickMode(isCurrentlyDark: Boolean) {
+        val nextMode = if (isCurrentlyDark) ThemeDarkMode.LIGHT else ThemeDarkMode.DARK
+        setThemeDarkMode(nextMode)
     }
 
     private val recentSoundboardIds = mutableListOf<String>()
@@ -271,6 +287,8 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
         barkAudioPlayer.stop()
     }
 
+    private var lastAnalysisRequest: Triple<AcousticAnalysis, String?, PetProfile?>? = null
+
     fun translateVocalization(
         analysis: AcousticAnalysis,
         audioFilePath: String? = null,
@@ -284,12 +302,53 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
             ageMonths = 4
         )
         val normalizedDogTag = dogTag?.trim()?.takeIf { it.isNotEmpty() }
+        lastAnalysisRequest = Triple(analysis, audioFilePath, currentPet)
+
+        val audioMeta = if (!audioFilePath.isNullOrBlank()) {
+            DogAiTranslator.inspectAudioFile(audioFilePath)
+        } else {
+            null
+        }
 
         viewModelScope.launch {
-            _translationState.value = TranslationState.TranslatingWithAi
+            _translationState.value = if (audioMeta != null) {
+                TranslationState.AnalyzingAudioFile(
+                    fileName = audioMeta.fileName,
+                    mimeType = audioMeta.mimeType,
+                    petName = currentPet.name,
+                    streamedChars = 0
+                )
+            } else {
+                TranslationState.TranslatingWithAi
+            }
+
             try {
-                val result = dogAiTranslator.translateCanineVocalization(currentPet, analysis)
-                _translationState.value = TranslationState.Success(result, analysis)
+                val result = dogAiTranslator.translateCanineVocalization(
+                    pet = currentPet,
+                    acousticData = analysis,
+                    audioFilePath = audioFilePath,
+                    onStreamProgress = { charsReceived ->
+                        if (audioMeta != null) {
+                            _translationState.value = TranslationState.AnalyzingAudioFile(
+                                fileName = audioMeta.fileName,
+                                mimeType = audioMeta.mimeType,
+                                petName = currentPet.name,
+                                streamedChars = charsReceived
+                            )
+                        }
+                    }
+                )
+                val recordedDuration = _lastRecordedSample.value
+                    ?.takeIf { it.audioFile.absolutePath == audioFilePath }
+                    ?.durationSeconds ?: 1.8f
+
+                _translationState.value = TranslationState.Success(
+                    result = result,
+                    analysis = analysis,
+                    audioFilePath = audioFilePath,
+                    durationSeconds = recordedDuration,
+                    dogTag = normalizedDogTag
+                )
 
                 val nowTimestamp = System.currentTimeMillis()
                 // Save to Room history with optional captured audio file & optional user-assigned dog tag
@@ -317,7 +376,6 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
                 _lastTranslatedLogId.value = logId
 
                 // Also persist to RecordedBark Room table with timestamp, AI-generated translation & optional dog tag
-                val recordedDuration = _lastRecordedSample.value?.durationSeconds ?: 1.8f
                 val recordedBark = com.example.data.RecordedBark(
                     timestamp = nowTimestamp,
                     translation = result.englishTranslation,
@@ -355,8 +413,127 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 _translationState.value = TranslationState.Error(
-                    e.localizedMessage ?: "Failed to interpret bark. Please try again."
+                    message = e.localizedMessage ?: "Failed to interpret bark. Please try again.",
+                    audioFilePath = audioFilePath,
+                    analysis = analysis
                 )
+            }
+        }
+    }
+
+    fun analyzeRecordedBarkEntry(bark: com.example.data.RecordedBark) {
+        val analysis = AcousticAnalysis(
+            vocalizationType = bark.vocalizationType,
+            pitchHz = bark.dominantPitchHz,
+            volumeDb = bark.peakDb,
+            cadenceDescription = bark.cadenceDescription,
+            confidence = bark.confidencePercent
+        )
+        val matchingPet = petProfiles.value.find { it.id == bark.petId || it.name.equals(bark.petName, ignoreCase = true) }
+        translateVocalization(
+            analysis = analysis,
+            audioFilePath = bark.audioFilePath,
+            overridePet = matchingPet,
+            dogTag = bark.dogTag
+        )
+    }
+
+    fun analyzeImportedAudioUri(uri: Uri) {
+        val appContext = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val (copiedFile, durationSec) = withContext(Dispatchers.IO) {
+                    val recordDir = File(appContext.cacheDir, "recorded_barks").apply {
+                        if (!exists()) mkdirs()
+                    }
+                    val displayName = queryAudioDisplayName(appContext, uri)
+                    val extension = displayName.substringAfterLast('.', "").lowercase().ifBlank { "m4a" }
+                    val safeFile = File(recordDir, "imported_bark_${System.currentTimeMillis()}.$extension")
+
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(safeFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    } ?: throw IllegalStateException("Unable to open selected audio file.")
+
+                    if (!safeFile.exists() || safeFile.length() == 0L) {
+                        throw IllegalStateException("Selected audio file is empty.")
+                    }
+
+                    val measuredDuration = readAudioDurationSeconds(safeFile)
+                    safeFile to measuredDuration
+                }
+
+                val sample = RecordedBarkSample(
+                    audioFile = copiedFile,
+                    durationSeconds = durationSec,
+                    peakAmplitude = 18500,
+                    peakDb = 78,
+                    averageDb = 58,
+                    detectedBursts = 2,
+                    acousticAnalysis = BarkMediaRecorder.classifySample(
+                        durationSec = durationSec,
+                        peakDb = 78,
+                        avgDb = 58,
+                        burstCount = 2
+                    )
+                )
+                _lastRecordedSample.value = sample
+                translateVocalization(
+                    analysis = sample.acousticAnalysis,
+                    audioFilePath = copiedFile.absolutePath
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _translationState.value = TranslationState.Error(
+                    message = e.localizedMessage ?: "Failed to read selected audio file for Gemini analysis."
+                )
+            }
+        }
+    }
+
+    fun retryLastAudioAnalysis() {
+        val last = lastAnalysisRequest
+        if (last != null) {
+            translateVocalization(
+                analysis = last.first,
+                audioFilePath = last.second,
+                overridePet = last.third
+            )
+        } else {
+            val sample = _lastRecordedSample.value
+            if (sample != null) {
+                submitPreparedSampleForAnalysis(sample)
+            }
+        }
+    }
+
+    private fun queryAudioDisplayName(context: android.content.Context, uri: Uri): String {
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else null
+            } ?: uri.lastPathSegment ?: "bark_audio.m4a"
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "bark_audio.m4a"
+        }
+    }
+
+    private fun readAudioDurationSeconds(file: File): Float {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 2000L
+            (durationMs / 1000f).coerceAtLeast(0.4f)
+        } catch (_: Exception) {
+            2.0f
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
             }
         }
     }
@@ -390,24 +567,26 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleFavorite(log: TranslationLog) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val newFavorite = !log.isFavorite
             translationRepository.setFavorite(log.id, newFavorite)
             // Keep companion RecordedBark table in sync if a matching timestamp exists
-            recordedBarks.value
-                .filter { kotlin.math.abs(it.timestamp - log.timestamp) <= 2000L }
-                .forEach { matchingBark ->
+            val barksSnapshot = recordedBarks.value
+            for (matchingBark in barksSnapshot) {
+                if (kotlin.math.abs(matchingBark.timestamp - log.timestamp) <= 2000L) {
                     recordedBarkRepository.setFavorite(matchingBark.id, newFavorite)
                 }
+            }
         }
     }
 
     fun toggleLatestTranslationFavorite() {
         val targetId = _lastTranslatedLogId.value
+        val logs = translationLogs.value
         val targetLog = if (targetId != null) {
-            translationLogs.value.find { it.id == targetId }
+            logs.find { it.id == targetId }
         } else {
-            translationLogs.value.firstOrNull()
+            logs.firstOrNull()
         }
         if (targetLog != null) {
             toggleFavorite(targetLog)
@@ -415,51 +594,54 @@ class BarkTalkViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteLog(log: TranslationLog) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             translationRepository.deleteTranslation(log)
             com.example.widget.BarkTalkWidgetProvider.updateAllWidgets(getApplication())
         }
     }
 
     fun deleteRecordedBark(bark: com.example.data.RecordedBark) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             recordedBarkRepository.deleteRecordedBark(bark)
         }
     }
 
     fun toggleRecordedBarkFavorite(bark: com.example.data.RecordedBark) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val newFavorite = !bark.isFavorite
             recordedBarkRepository.setFavorite(bark.id, newFavorite)
-            translationLogs.value
-                .filter { kotlin.math.abs(it.timestamp - bark.timestamp) <= 2000L }
-                .forEach { matchingLog ->
+            val logsSnapshot = translationLogs.value
+            for (matchingLog in logsSnapshot) {
+                if (kotlin.math.abs(matchingLog.timestamp - bark.timestamp) <= 2000L) {
                     translationRepository.setFavorite(matchingLog.id, newFavorite)
                 }
+            }
         }
     }
 
     fun updateLogDogTag(log: TranslationLog, dogTag: String?) {
         val normalizedTag = dogTag?.trim()?.takeIf { it.isNotEmpty() }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             translationRepository.updateDogTag(log.id, normalizedTag)
-            recordedBarks.value
-                .filter { kotlin.math.abs(it.timestamp - log.timestamp) <= 2000L }
-                .forEach { matchingBark ->
+            val barksSnapshot = recordedBarks.value
+            for (matchingBark in barksSnapshot) {
+                if (kotlin.math.abs(matchingBark.timestamp - log.timestamp) <= 2000L) {
                     recordedBarkRepository.updateDogTag(matchingBark.id, normalizedTag)
                 }
+            }
         }
     }
 
     fun updateRecordedBarkDogTag(bark: com.example.data.RecordedBark, dogTag: String?) {
         val normalizedTag = dogTag?.trim()?.takeIf { it.isNotEmpty() }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             recordedBarkRepository.updateDogTag(bark.id, normalizedTag)
-            translationLogs.value
-                .filter { kotlin.math.abs(it.timestamp - bark.timestamp) <= 2000L }
-                .forEach { matchingLog ->
+            val logsSnapshot = translationLogs.value
+            for (matchingLog in logsSnapshot) {
+                if (kotlin.math.abs(matchingLog.timestamp - bark.timestamp) <= 2000L) {
                     translationRepository.updateDogTag(matchingLog.id, normalizedTag)
                 }
+            }
         }
     }
 

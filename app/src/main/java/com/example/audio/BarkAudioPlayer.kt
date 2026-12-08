@@ -6,10 +6,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 class BarkAudioPlayer {
     private val TAG = "BarkAudioPlayer"
     private var mediaPlayer: MediaPlayer? = null
+    private val activeGeneration = AtomicLong(0L)
 
     private val _currentlyPlayingPath = MutableStateFlow<String?>(null)
     val currentlyPlayingPath: StateFlow<String?> = _currentlyPlayingPath.asStateFlow()
@@ -22,21 +24,37 @@ class BarkAudioPlayer {
             return
         }
 
+        val generation = activeGeneration.incrementAndGet()
         try {
-            mediaPlayer = MediaPlayer().apply {
+            val player = MediaPlayer().apply {
                 setDataSource(filePath)
-                prepare()
-                start()
-                _currentlyPlayingPath.value = filePath
+                setOnPreparedListener { mp ->
+                    if (activeGeneration.get() == generation) {
+                        _currentlyPlayingPath.value = filePath
+                        mp.start()
+                    } else {
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
                 setOnCompletionListener {
-                    stop()
-                    onCompletion?.invoke()
+                    if (activeGeneration.get() == generation) {
+                        stop()
+                        onCompletion?.invoke()
+                    }
                 }
                 setOnErrorListener { _, _, _ ->
-                    stop()
+                    if (activeGeneration.get() == generation) {
+                        stop()
+                    }
                     true
                 }
             }
+            mediaPlayer = player
+            _currentlyPlayingPath.value = filePath
+            player.prepareAsync()
         } catch (e: Exception) {
             Log.e(TAG, "Failed playing audio file: $filePath", e)
             stop()
@@ -44,9 +62,14 @@ class BarkAudioPlayer {
     }
 
     fun stop() {
+        activeGeneration.incrementAndGet()
         try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
+            mediaPlayer?.let { player ->
+                if (player.isPlaying) {
+                    player.stop()
+                }
+                player.release()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error stopping MediaPlayer", e)
         }

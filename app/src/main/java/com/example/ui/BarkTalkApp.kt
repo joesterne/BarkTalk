@@ -3,6 +3,7 @@ package com.example.ui
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +23,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pets
@@ -64,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.EasterEggUnlockedDialog
 import com.example.ui.components.EasterEggVaultDialog
 import com.example.ui.components.ThemePickerDialog
+import com.example.ui.screens.AudioAnalysisResultScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.PastRecordingsScreen
@@ -71,6 +75,7 @@ import com.example.ui.screens.PetProfilesScreen
 import com.example.ui.screens.RecordBarkScreen
 import com.example.ui.screens.SoundboardScreen
 import com.example.ui.screens.TranslateScreen
+import com.example.ui.theme.ThemeDarkMode
 import com.example.util.BarkEasterEgg
 import com.example.util.BarkHistoryPdfExporter.toTranslationLog
 import com.example.util.SocialShareHelper
@@ -96,6 +101,7 @@ fun BarkTalkApp(
     val context = LocalContext.current
     var currentTab by remember { mutableStateOf(BarkNavTab.TRANSLATE) }
     var showPastRecordings by remember { mutableStateOf(false) }
+    var showAudioResultView by remember { mutableStateOf(false) }
     var showEasterEggVault by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     val selectedPet by viewModel.selectedPet.collectAsStateWithLifecycle()
@@ -108,25 +114,33 @@ fun BarkTalkApp(
     val selectedColorPalette by viewModel.selectedColorPalette.collectAsStateWithLifecycle()
     val selectedDarkMode by viewModel.selectedDarkMode.collectAsStateWithLifecycle()
     val incomingIntent by intentFlow?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) }
+    val isSystemDark = isSystemInDarkTheme()
+    val isCurrentlyDark = when (selectedDarkMode) {
+        ThemeDarkMode.LIGHT -> false
+        ThemeDarkMode.DARK -> true
+        ThemeDarkMode.SYSTEM -> isSystemDark
+    }
 
     LaunchedEffect(incomingIntent) {
         val targetTab = incomingIntent?.getStringExtra(BarkTalkWidgetProvider.EXTRA_START_TAB)
         if (targetTab == "soundboard") {
+            showAudioResultView = false
             showPastRecordings = false
             currentTab = BarkNavTab.SOUNDBOARD
         } else if (incomingIntent?.getBooleanExtra(BarkTalkWidgetProvider.EXTRA_START_LISTENING, false) == true) {
+            showAudioResultView = false
             showPastRecordings = false
             currentTab = BarkNavTab.TRANSLATE
             viewModel.startListening()
         }
     }
 
-    // Back handling: if viewing PastRecordingsScreen or not on Translate tab
-    BackHandler(enabled = showPastRecordings || currentTab != BarkNavTab.TRANSLATE) {
-        if (showPastRecordings) {
-            showPastRecordings = false
-        } else {
-            currentTab = BarkNavTab.TRANSLATE
+    // Back handling: if viewing AudioResultView, PastRecordingsScreen, or not on Translate tab
+    BackHandler(enabled = showAudioResultView || showPastRecordings || currentTab != BarkNavTab.TRANSLATE) {
+        when {
+            showAudioResultView -> showAudioResultView = false
+            showPastRecordings -> showPastRecordings = false
+            else -> currentTab = BarkNavTab.TRANSLATE
         }
     }
 
@@ -211,6 +225,16 @@ fun BarkTalkApp(
                     },
                     actions = {
                         IconButton(
+                            onClick = { viewModel.toggleLightDarkQuickMode(isCurrentlyDark) },
+                            modifier = Modifier.testTag("top_bar_light_mode_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrentlyDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = if (isCurrentlyDark) "Switch to Light Mode" else "Switch to Dark Mode",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
                             onClick = { showThemePicker = true },
                             modifier = Modifier.testTag("top_bar_theme_picker_button")
                         ) {
@@ -247,7 +271,10 @@ fun BarkTalkApp(
                             )
                         }
                         IconButton(
-                            onClick = { showPastRecordings = !showPastRecordings },
+                            onClick = {
+                                showAudioResultView = false
+                                showPastRecordings = !showPastRecordings
+                            },
                             modifier = Modifier.testTag("open_past_recordings_button")
                         ) {
                             Icon(
@@ -270,8 +297,9 @@ fun BarkTalkApp(
                         modifier = Modifier.testTag("bottom_navigation_bar")
                     ) {
                         NavigationBarItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.RECORD,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.RECORD,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.RECORD
                             },
@@ -280,8 +308,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_record")
                         )
                         NavigationBarItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.TRANSLATE,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.TRANSLATE,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.TRANSLATE
                             },
@@ -290,8 +319,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_translate")
                         )
                         NavigationBarItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.FAVORITES,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.FAVORITES,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.FAVORITES
                             },
@@ -300,8 +330,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_favorites")
                         )
                         NavigationBarItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.SOUNDBOARD,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.SOUNDBOARD,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.SOUNDBOARD
                             },
@@ -310,8 +341,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_soundboard")
                         )
                         NavigationBarItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.HISTORY,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.HISTORY,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.HISTORY
                             },
@@ -320,8 +352,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_history")
                         )
                         NavigationBarItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.PROFILES,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.PROFILES,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.PROFILES
                             },
@@ -364,8 +397,9 @@ fun BarkTalkApp(
                     ) {
                         Spacer(Modifier.height(4.dp))
                         NavigationRailItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.RECORD,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.RECORD,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.RECORD
                             },
@@ -374,8 +408,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_record")
                         )
                         NavigationRailItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.TRANSLATE,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.TRANSLATE,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.TRANSLATE
                             },
@@ -384,8 +419,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_translate")
                         )
                         NavigationRailItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.FAVORITES,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.FAVORITES,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.FAVORITES
                             },
@@ -394,8 +430,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_favorites")
                         )
                         NavigationRailItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.SOUNDBOARD,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.SOUNDBOARD,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.SOUNDBOARD
                             },
@@ -404,8 +441,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_soundboard")
                         )
                         NavigationRailItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.HISTORY,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.HISTORY,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.HISTORY
                             },
@@ -414,8 +452,9 @@ fun BarkTalkApp(
                             modifier = Modifier.testTag("nav_tab_history")
                         )
                         NavigationRailItem(
-                            selected = !showPastRecordings && currentTab == BarkNavTab.PROFILES,
+                            selected = !showAudioResultView && !showPastRecordings && currentTab == BarkNavTab.PROFILES,
                             onClick = {
+                                showAudioResultView = false
                                 showPastRecordings = false
                                 currentTab = BarkNavTab.PROFILES
                             },
@@ -436,50 +475,69 @@ fun BarkTalkApp(
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    if (showPastRecordings) {
-                        PastRecordingsScreen(
-                            viewModel = viewModel,
-                            onNavigateBack = { showPastRecordings = false },
-                            onNavigateToRecord = {
-                                showPastRecordings = false
-                                currentTab = BarkNavTab.RECORD
-                            }
-                        )
-                    } else {
-                        when (currentTab) {
-                            BarkNavTab.RECORD -> {
-                                RecordBarkScreen(
-                                    viewModel = viewModel,
-                                    onNavigateToTranslation = { currentTab = BarkNavTab.TRANSLATE },
-                                    onNavigateToProfiles = { currentTab = BarkNavTab.PROFILES },
-                                    onNavigateToPastRecordings = { showPastRecordings = true }
-                                )
-                            }
-                            BarkNavTab.TRANSLATE -> {
-                                TranslateScreen(
-                                    viewModel = viewModel,
-                                    onNavigateToProfiles = { currentTab = BarkNavTab.PROFILES },
-                                    onNavigateToRecord = { currentTab = BarkNavTab.RECORD },
-                                    onNavigateToSoundboard = { currentTab = BarkNavTab.SOUNDBOARD }
-                                )
-                            }
-                            BarkNavTab.FAVORITES -> {
-                                FavoritesScreen(
-                                    viewModel = viewModel,
-                                    onNavigateToTranslate = { currentTab = BarkNavTab.TRANSLATE }
-                                )
-                            }
-                            BarkNavTab.SOUNDBOARD -> {
-                                SoundboardScreen(viewModel = viewModel)
-                            }
-                            BarkNavTab.HISTORY -> {
-                                HistoryScreen(
-                                    viewModel = viewModel,
-                                    onNavigateToRecord = { currentTab = BarkNavTab.RECORD }
-                                )
-                            }
-                            BarkNavTab.PROFILES -> {
-                                PetProfilesScreen(viewModel = viewModel)
+                    when {
+                        showAudioResultView -> {
+                            AudioAnalysisResultScreen(
+                                viewModel = viewModel,
+                                onNavigateBack = { showAudioResultView = false },
+                                onNavigateToRecordStudio = {
+                                    showAudioResultView = false
+                                    showPastRecordings = false
+                                    currentTab = BarkNavTab.RECORD
+                                }
+                            )
+                        }
+                        showPastRecordings -> {
+                            PastRecordingsScreen(
+                                viewModel = viewModel,
+                                onNavigateBack = { showPastRecordings = false },
+                                onNavigateToRecord = {
+                                    showPastRecordings = false
+                                    currentTab = BarkNavTab.RECORD
+                                },
+                                onOpenAudioResultView = { bark ->
+                                    viewModel.analyzeRecordedBarkEntry(bark)
+                                    showAudioResultView = true
+                                }
+                            )
+                        }
+                        else -> {
+                            when (currentTab) {
+                                BarkNavTab.RECORD -> {
+                                    RecordBarkScreen(
+                                        viewModel = viewModel,
+                                        onNavigateToTranslation = { showAudioResultView = true },
+                                        onNavigateToProfiles = { currentTab = BarkNavTab.PROFILES },
+                                        onNavigateToPastRecordings = { showPastRecordings = true }
+                                    )
+                                }
+                                BarkNavTab.TRANSLATE -> {
+                                    TranslateScreen(
+                                        viewModel = viewModel,
+                                        onNavigateToProfiles = { currentTab = BarkNavTab.PROFILES },
+                                        onNavigateToRecord = { currentTab = BarkNavTab.RECORD },
+                                        onNavigateToSoundboard = { currentTab = BarkNavTab.SOUNDBOARD },
+                                        onOpenAudioResultView = { showAudioResultView = true }
+                                    )
+                                }
+                                BarkNavTab.FAVORITES -> {
+                                    FavoritesScreen(
+                                        viewModel = viewModel,
+                                        onNavigateToTranslate = { currentTab = BarkNavTab.TRANSLATE }
+                                    )
+                                }
+                                BarkNavTab.SOUNDBOARD -> {
+                                    SoundboardScreen(viewModel = viewModel)
+                                }
+                                BarkNavTab.HISTORY -> {
+                                    HistoryScreen(
+                                        viewModel = viewModel,
+                                        onNavigateToRecord = { currentTab = BarkNavTab.RECORD }
+                                    )
+                                }
+                                BarkNavTab.PROFILES -> {
+                                    PetProfilesScreen(viewModel = viewModel)
+                                }
                             }
                         }
                     }

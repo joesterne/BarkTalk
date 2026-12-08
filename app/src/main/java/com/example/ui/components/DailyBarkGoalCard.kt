@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -299,55 +299,52 @@ fun DailyBarkGoalCard(
 
     if (showCustomGoalDialog) {
         var goalInput by remember(safeGoal) { mutableStateOf(safeGoal.toString()) }
-        AlertDialog(
+        BarkModalDialog(
             onDismissRequest = { showCustomGoalDialog = false },
-            modifier = Modifier.testTag("daily_goal_dialog"),
-            title = {
-                Text(
-                    text = "Set Daily Bark Analysis Goal",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter the target number of dog barks you want to record and analyze each day (1–50):",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = goalInput,
-                        onValueChange = { value ->
-                            goalInput = value.filter { it.isDigit() }.take(2)
-                        },
-                        label = { Text("Daily Barks Target") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("daily_goal_input_field")
-                    )
+            title = "Daily Bark Analysis Goal",
+            subtitle = "Choose your daily target (1–50 barks)",
+            icon = Icons.Default.Flag,
+            testTagName = "daily_goal_dialog",
+            footerContent = {
+                TextButton(
+                    onClick = { showCustomGoalDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel")
                 }
-            },
-            confirmButton = {
                 Button(
                     onClick = {
                         val parsed = goalInput.toIntOrNull()?.coerceIn(1, 50) ?: safeGoal
                         onUpdateDailyGoal(parsed)
                         showCustomGoalDialog = false
                     },
-                    modifier = Modifier.testTag("save_daily_goal_button")
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("save_daily_goal_button")
                 ) {
                     Text("Save Goal")
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomGoalDialog = false }) {
-                    Text("Cancel")
-                }
             }
-        )
+        ) {
+            Text(
+                text = "Enter the target number of dog barks you want to record and analyze each day (1–50):",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(
+                value = goalInput,
+                onValueChange = { value ->
+                    goalInput = value.filter { it.isDigit() }.take(2)
+                },
+                label = { Text("Daily Barks Target") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("daily_goal_input_field")
+            )
+        }
     }
 }
 

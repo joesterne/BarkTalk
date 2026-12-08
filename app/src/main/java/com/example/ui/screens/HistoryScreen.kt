@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -56,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.TranslationLog
 import com.example.ui.BarkTalkViewModel
+import com.example.ui.components.BarkConfirmDialog
 import com.example.ui.components.DogTagBadge
 import com.example.ui.components.DogTagEditorDialog
 import com.example.ui.components.PdfExportDialog
@@ -205,35 +205,43 @@ fun TranslationLogsHistoryContent(
     var shareDialogLog by remember { mutableStateOf<TranslationLog?>(null) }
     var tagEditorTargetLog by remember { mutableStateOf<TranslationLog?>(null) }
 
-    val distinctTags = remember(logs) {
-        logs.mapNotNull { it.dogTag?.trim()?.takeIf { tag -> tag.isNotEmpty() } }
-            .distinctBy { it.lowercase() }
-            .sorted()
+    val (distinctTags, favoritesCount, taggedCount) = remember(logs) {
+        val seenTags = HashMap<String, String>()
+        var favs = 0
+        var tagged = 0
+        for (log in logs) {
+            if (log.isFavorite) favs++
+            val tag = log.dogTag?.trim()
+            if (!tag.isNullOrEmpty()) {
+                tagged++
+                seenTags.putIfAbsent(tag.lowercase(), tag)
+            }
+        }
+        Triple(seenTags.values.sorted(), favs, tagged)
     }
 
     val filteredLogs = remember(logs, filterMode, selectedDogTagFilter, searchQuery) {
-        logs
-            .filter { log ->
-                when (filterMode) {
+        val hasQuery = searchQuery.isNotBlank()
+        if (filterMode == "All" && selectedDogTagFilter == null && !hasQuery) {
+            logs
+        } else {
+            logs.filter { log ->
+                val matchesMode = when (filterMode) {
                     "Favorites" -> log.isFavorite
                     "Urgent" -> log.urgencyLevel == "HIGH" || log.urgencyLevel == "CRITICAL"
                     "Tagged" -> !log.dogTag.isNullOrBlank()
                     else -> true
                 }
-            }
-            .filter { log ->
-                if (selectedDogTagFilter == null) true
-                else log.dogTag.equals(selectedDogTagFilter, ignoreCase = true)
-            }
-            .filter { log ->
-                if (searchQuery.isBlank()) true
-                else {
+                val matchesTag = selectedDogTagFilter == null ||
+                    log.dogTag.equals(selectedDogTagFilter, ignoreCase = true)
+                val matchesSearch = !hasQuery ||
                     log.englishTranslation.contains(searchQuery, ignoreCase = true) ||
-                        log.dogThought.contains(searchQuery, ignoreCase = true) ||
-                        log.petName.contains(searchQuery, ignoreCase = true) ||
-                        (log.dogTag?.contains(searchQuery, ignoreCase = true) == true)
-                }
+                    log.dogThought.contains(searchQuery, ignoreCase = true) ||
+                    log.petName.contains(searchQuery, ignoreCase = true) ||
+                    (log.dogTag?.contains(searchQuery, ignoreCase = true) == true)
+                matchesMode && matchesTag && matchesSearch
             }
+        }
     }
 
     val dateFormatter = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
@@ -256,7 +264,6 @@ fun TranslationLogsHistoryContent(
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
-                val taggedCount = logs.count { !it.dogTag.isNullOrBlank() }
                 Text(
                     text = "${filteredLogs.size} logs in Room • $taggedCount tagged",
                     style = MaterialTheme.typography.bodySmall,
@@ -329,7 +336,7 @@ fun TranslationLogsHistoryContent(
                         filterMode = "Favorites"
                         selectedDogTagFilter = null
                     },
-                    label = { Text("⭐ Favorites (${logs.count { it.isFavorite }})") },
+                    label = { Text("⭐ Favorites ($favoritesCount)") },
                     modifier = Modifier.testTag("filter_favorites")
                 )
             }
@@ -351,7 +358,7 @@ fun TranslationLogsHistoryContent(
                         filterMode = "Tagged"
                         selectedDogTagFilter = null
                     },
-                    label = { Text("🏷️ Tagged (${logs.count { !it.dogTag.isNullOrBlank() }})") },
+                    label = { Text("🏷️ Tagged ($taggedCount)") },
                     modifier = Modifier.testTag("filter_tagged")
                 )
             }
@@ -414,16 +421,19 @@ fun TranslationLogsHistoryContent(
                     .testTag("translation_logs_list")
             ) {
                 if (weeklyBuckets.isNotEmpty()) {
-                    item(key = "weekly_bark_chart_header") {
+                    item(key = "weekly_bark_chart_header", contentType = "weekly_chart") {
                         WeeklyBarkFrequencyChart(buckets = weeklyBuckets)
                     }
                 }
 
-                items(filteredLogs, key = { it.id }) { log ->
+                items(filteredLogs, key = { it.id }, contentType = { "history_item" }) { log ->
+                    val dateString = remember(log.timestamp) {
+                        dateFormatter.format(Date(log.timestamp))
+                    }
                     val isPlayingBark = !log.audioFilePath.isNullOrBlank() && currentlyPlayingBarkPath == log.audioFilePath
                     HistoryCard(
                         log = log,
-                        dateString = dateFormatter.format(Date(log.timestamp)),
+                        dateString = dateString,
                         isPlayingBark = isPlayingBark,
                         onPlayBark = onPlayBark,
                         onStopBark = onStopBark,
@@ -452,25 +462,17 @@ fun TranslationLogsHistoryContent(
     }
 
     if (showClearDialog) {
-        AlertDialog(
+        BarkConfirmDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear All Translation Logs?") },
-            text = { Text("This will permanently remove all saved bark and whine translation logs.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onClearAllLogs()
-                        showClearDialog = false
-                    }
-                ) {
-                    Text("Clear All", color = MaterialTheme.colorScheme.error)
-                }
+            onConfirm = {
+                onClearAllLogs()
+                showClearDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+            title = "Clear All Translation Logs?",
+            message = "This will permanently remove all saved bark and whine translation logs from your local Room database.",
+            confirmLabel = "Clear All",
+            icon = Icons.Default.DeleteSweep,
+            testTagName = "clear_history_dialog"
         )
     }
 

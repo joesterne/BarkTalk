@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -155,127 +154,117 @@ fun DogTagEditorDialog(
             .take(10)
     }
 
-    AlertDialog(
+    BarkModalDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("dog_tag_editor_dialog"),
-        icon = {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Label,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text(
-                text = if (initialTag.isNullOrBlank()) "Assign Dog Tag" else "Edit Dog Tag",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
+        title = if (initialTag.isNullOrBlank()) "Assign Dog Tag" else "Edit Dog Tag",
+        subtitle = "Organize bark logs in your Room history",
+        icon = Icons.AutoMirrored.Filled.Label,
+        testTagName = "dog_tag_editor_dialog",
+        footerContent = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("cancel_dog_tag_button")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "\"$translatedTextPreview\"",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-
-                OutlinedTextField(
-                    value = tagInput,
-                    onValueChange = { if (it.length <= 32) tagInput = it },
-                    label = { Text("Optional Dog Tag") },
-                    placeholder = { Text("e.g. Squirrel Patrol, Treat Time, Barnaby") },
-                    singleLine = true,
-                    trailingIcon = {
-                        if (tagInput.isNotEmpty()) {
-                            IconButton(
-                                onClick = { tagInput = "" },
-                                modifier = Modifier.testTag("dog_tag_clear_input_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear dog tag input"
-                                )
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dog_tag_input")
-                )
-
-                Text(
-                    text = "Quick Tags:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    allSuggestions.forEach { preset ->
-                        SuggestionChip(
-                            onClick = { tagInput = preset },
-                            label = {
-                                Text(
-                                    text = "#$preset",
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            },
-                            modifier = Modifier.testTag("dog_tag_preset_${preset.lowercase().replace(" ", "_")}")
-                        )
-                    }
-                }
-
-                if (!initialTag.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    TextButton(
-                        onClick = { onSaveTag(null) },
-                        modifier = Modifier.testTag("remove_dog_tag_button")
-                    ) {
-                        Text(
-                            text = "Remove Dog Tag (Leave Untagged)",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
+                Text("Cancel")
             }
-        },
-        confirmButton = {
             Button(
                 onClick = {
                     val cleaned = tagInput.trim().takeIf { it.isNotEmpty() }
                     onSaveTag(cleaned)
                 },
-                modifier = Modifier.testTag("save_dog_tag_button")
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("save_dog_tag_button")
             ) {
                 Text("Save Tag")
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("cancel_dog_tag_button")
-            ) {
-                Text("Cancel")
+        }
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "\"$translatedTextPreview\"",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+
+        OutlinedTextField(
+            value = tagInput,
+            onValueChange = { if (it.length <= 32) tagInput = it },
+            label = { Text("Optional Dog Tag") },
+            placeholder = { Text("e.g. Squirrel Patrol, Treat Time, Barnaby") },
+            singleLine = true,
+            trailingIcon = {
+                if (tagInput.isNotEmpty()) {
+                    IconButton(
+                        onClick = { tagInput = "" },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("dog_tag_clear_input_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Clear dog tag input"
+                        )
+                    }
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dog_tag_input")
+        )
+
+        Text(
+            text = "Quick Tags:",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            allSuggestions.forEach { preset ->
+                SuggestionChip(
+                    onClick = { tagInput = preset },
+                    label = {
+                        Text(
+                            text = "#$preset",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier.testTag("dog_tag_preset_${preset.lowercase().replace(" ", "_")}")
+                )
             }
         }
-    )
+
+        if (!initialTag.isNullOrBlank()) {
+            Spacer(Modifier.height(2.dp))
+            TextButton(
+                onClick = { onSaveTag(null) },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("remove_dog_tag_button")
+            ) {
+                Text(
+                    text = "Remove Dog Tag (Leave Untagged)",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
 }

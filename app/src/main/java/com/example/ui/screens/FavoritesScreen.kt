@@ -84,19 +84,36 @@ fun FavoritesScreen(
     val allLogs by viewModel.translationLogs.collectAsStateWithLifecycle()
     val currentlyPlayingBarkPath by viewModel.currentlyPlayingBarkPath.collectAsStateWithLifecycle()
 
-    // Merge favorite logs and any favorite recorded barks not already in favoriteTranslations
+    // Merge favorite logs and any favorite recorded barks not already in favoriteTranslations in O(N + M)
     val mergedFavorites = remember(favoriteTranslations, favoriteRecordedBarks) {
-        val list = favoriteTranslations.toMutableList()
-        favoriteRecordedBarks.forEach { bark ->
-            val alreadyPresent = list.any { existing ->
-                kotlin.math.abs(existing.timestamp - bark.timestamp) <= 2000L &&
-                    existing.englishTranslation == bark.translation
+        val list = ArrayList<TranslationLog>(favoriteTranslations.size + favoriteRecordedBarks.size)
+        val timestampsByTranslation = HashMap<String, MutableList<Long>>(favoriteTranslations.size.coerceAtLeast(4))
+        for (fav in favoriteTranslations) {
+            list.add(fav)
+            timestampsByTranslation
+                .getOrPut(fav.englishTranslation) { ArrayList(2) }
+                .add(fav.timestamp)
+        }
+        for (bark in favoriteRecordedBarks) {
+            val existingTimes = timestampsByTranslation[bark.translation]
+            var alreadyPresent = false
+            if (existingTimes != null) {
+                for (i in 0 until existingTimes.size) {
+                    if (kotlin.math.abs(existingTimes[i] - bark.timestamp) <= 2000L) {
+                        alreadyPresent = true
+                        break
+                    }
+                }
             }
             if (!alreadyPresent) {
                 list.add(bark.toTranslationLog())
+                timestampsByTranslation
+                    .getOrPut(bark.translation) { ArrayList(2) }
+                    .add(bark.timestamp)
             }
         }
-        list.sortedByDescending { it.timestamp }
+        list.sortByDescending { it.timestamp }
+        list
     }
 
     FavoritesScreenContent(
@@ -134,33 +151,56 @@ fun FavoritesScreenContent(
     var showPdfExportDialog by remember { mutableStateOf(false) }
 
     val availableDogNames = remember(favoriteLogs, allLogs) {
-        (favoriteLogs.map { it.petName } + allLogs.map { it.petName })
-            .filter { it.isNotBlank() }
-            .distinct()
+        val seen = LinkedHashSet<String>()
+        for (log in favoriteLogs) {
+            if (log.petName.isNotBlank()) seen.add(log.petName)
+        }
+        for (log in allLogs) {
+            if (log.petName.isNotBlank()) seen.add(log.petName)
+        }
+        seen.toList()
+    }
+
+    val favoriteCountsByDog = remember(favoriteLogs) {
+        val counts = HashMap<String, Int>()
+        for (log in favoriteLogs) {
+            val key = log.petName.lowercase()
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        counts
     }
 
     val filteredFavorites = remember(favoriteLogs, searchQuery, selectedDogFilter) {
-        favoriteLogs
-            .filter { log ->
-                if (selectedDogFilter == "All") true
-                else log.petName.equals(selectedDogFilter, ignoreCase = true)
-            }
-            .filter { log ->
-                if (searchQuery.isBlank()) true
-                else {
+        val hasQuery = searchQuery.isNotBlank()
+        val filterAll = selectedDogFilter == "All"
+        if (filterAll && !hasQuery) {
+            favoriteLogs
+        } else {
+            favoriteLogs.filter { log ->
+                val matchesDog = filterAll || log.petName.equals(selectedDogFilter, ignoreCase = true)
+                val matchesQuery = !hasQuery ||
                     log.englishTranslation.contains(searchQuery, ignoreCase = true) ||
-                        log.dogThought.contains(searchQuery, ignoreCase = true) ||
-                        log.petName.contains(searchQuery, ignoreCase = true) ||
-                        log.vocalizationType.contains(searchQuery, ignoreCase = true) ||
-                        log.detectedEmotion.contains(searchQuery, ignoreCase = true) ||
-                        (log.dogTag?.contains(searchQuery, ignoreCase = true) == true)
-                }
+                    log.dogThought.contains(searchQuery, ignoreCase = true) ||
+                    log.petName.contains(searchQuery, ignoreCase = true) ||
+                    log.vocalizationType.contains(searchQuery, ignoreCase = true) ||
+                    log.detectedEmotion.contains(searchQuery, ignoreCase = true) ||
+                    (log.dogTag?.contains(searchQuery, ignoreCase = true) == true)
+                matchesDog && matchesQuery
             }
+        }
     }
 
     val recentUnfavoritedLogs = remember(allLogs, favoriteLogs) {
-        val favIds = favoriteLogs.map { it.id }.toSet()
-        allLogs.filter { !it.isFavorite && it.id !in favIds }.take(6)
+        val favIds = HashSet<Long>(favoriteLogs.size)
+        for (fav in favoriteLogs) favIds.add(fav.id)
+        val result = ArrayList<TranslationLog>(6)
+        for (log in allLogs) {
+            if (!log.isFavorite && log.id !in favIds) {
+                result.add(log)
+                if (result.size >= 6) break
+            }
+        }
+        result
     }
 
     val dateFormatter = remember {
@@ -269,8 +309,8 @@ fun FavoritesScreenContent(
                         modifier = Modifier.testTag("favorites_filter_all")
                     )
                 }
-                items(availableDogNames, key = { it }) { dogName ->
-                    val countForDog = favoriteLogs.count { it.petName.equals(dogName, ignoreCase = true) }
+                items(availableDogNames, key = { it }, contentType = { "dog_filter" }) { dogName ->
+                    val countForDog = favoriteCountsByDog[dogName.lowercase()] ?: 0
                     FilterChip(
                         selected = selectedDogFilter.equals(dogName, ignoreCase = true),
                         onClick = { selectedDogFilter = dogName },
@@ -403,13 +443,16 @@ fun FavoritesScreenContent(
                     .weight(1f)
                     .testTag("favorites_list")
             ) {
-                items(filteredFavorites, key = { it.id }) { log ->
+                items(filteredFavorites, key = { it.id }, contentType = { "favorite_item" }) { log ->
+                    val dateString = remember(log.timestamp) {
+                        dateFormatter.format(Date(log.timestamp))
+                    }
                     val isPlayingBark = !log.audioFilePath.isNullOrBlank() &&
                         currentlyPlayingBarkPath == log.audioFilePath
 
                     FavoriteTranslationCard(
                         log = log,
-                        dateString = dateFormatter.format(Date(log.timestamp)),
+                        dateString = dateString,
                         isPlayingBark = isPlayingBark,
                         onPlayBark = { path -> onPlayBarkAudio(path) },
                         onStopBark = onStopBarkAudio,
